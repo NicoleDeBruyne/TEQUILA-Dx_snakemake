@@ -205,25 +205,21 @@ def _ctx_dir(cohort_id, bed_id, sample_type):
     return config["output_dir"] + "/" + str(cohort_id) + "/" + str(bed_id) + "/output/sample_types/" + str(sample_type) + "/output/cohort_transcript_analysis"
 
 
-def _ctx_method(wc):
-    return _cja_method_for_group(_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type))
+def _ctx_padj():
+    return config.get("cohort_tx_padj_threshold", config["cohort_jxn_beta_padj_threshold"])
 
 
+# step 9 is always beta-binomial (isoforms) / Dirichlet-multinomial (isoform mix); the label names the thresholds
+# 9G actually uses
 def _ctx_thr_label(group_id):
     tvd = str(config.get("cohort_tx_tvd_threshold", 0.1))
-    if _cja_method_for_group(group_id) == "beta_binomial":
-        return "padj" + str(config["cohort_jxn_beta_padj_threshold"]) + "_delta" + str(config["cohort_jxn_beta_delta_threshold"]) + "_tvd" + tvd
-    return "z" + str(config.get("cohort_jxn_z_threshold", 3.5)) + "_delta" + str(config.get("cohort_jxn_z_delta_threshold", 0.1)) + "_tvd" + tvd
+    return "padj" + str(_ctx_padj()) + "_delta" + str(config["cohort_jxn_beta_delta_threshold"]) + "_tvd" + tvd
 
 
 def _ctx_filter_args(wc):
-    gid = _group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)
-    tvd = " --tvd " + str(config.get("cohort_tx_tvd_threshold", 0.1))
-    if _cja_method_for_group(gid) == "beta_binomial":
-        return ("--padj " + str(config["cohort_jxn_beta_padj_threshold"])
-                + " --delta " + str(config["cohort_jxn_beta_delta_threshold"]) + tvd)
-    return ("--z " + str(config.get("cohort_jxn_z_threshold", 3.5))
-            + " --delta " + str(config.get("cohort_jxn_z_delta_threshold", 0.1)) + tvd)
+    # isoforms have their own padj threshold (cohort_tx_padj_threshold); delta is shared with the junctions
+    return ("--padj " + str(_ctx_padj()) + " --delta " + str(config["cohort_jxn_beta_delta_threshold"])
+            + " --tvd " + str(config.get("cohort_tx_tvd_threshold", 0.1)))
 
 
 def ctx_enabled(group_id):
@@ -261,9 +257,21 @@ def ctx_unavailable_reason(group_id):
             + " samples (this cohort has " + str(len(GROUPS[group_id])) + ")")
 
 
-def softclip_outputs(group_id):
-    d = str(group_outdir(group_id)) + "/softclip_analysis/" + str(GROUP_SAMPLE_TYPE[group_id])
-    return [d + "_softclip_outliers.tsv", d + "_softclip_clusters_all.tsv", d + "_softclip_outliers.pdf"]
+def _softclip_tags():
+    """merge tags: 'test' for the softclip_samples list if set, otherwise one per sample-type group"""
+    if config.get("softclip_samples"):
+        return {"test": [str(s) for s in config["softclip_samples"]]}
+    return {str(GROUP_COHORT_ID[g]) + "_" + str(GROUP_BED_ID[g]) + "_" + str(GROUP_SAMPLE_TYPE[g]): GROUPS[g]
+            for g in GROUPS}
+
+
+def _softclip_merge_samples(tag):
+    return _softclip_tags()[tag]
+
+
+def softclip_outputs():
+    d = str(config["output_dir"]) + "/softclip_analysis/"
+    return [d + t + "_softclip_summary.tsv" for t in _softclip_tags()]
 
 
 def all_bed_groups():
@@ -453,8 +461,7 @@ def all_outputs():
             outs.extend(ctx_outputs(gid))
 
     if flag("softclip_analysis"):
-        for gid in GROUPS:
-            outs.extend(softclip_outputs(gid))
+        outs.extend(softclip_outputs())
 
     if flag("gene_quantification"):
         # cohort-level per-gene CPTM / MOTR box plots (one PDF per gene, by sample type)

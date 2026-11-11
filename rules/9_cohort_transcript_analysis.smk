@@ -205,7 +205,6 @@ rule _9F_fit_and_score_transcript_usage:
         sample_qc        = _cohort_outdir + "/{bed_id}/output/sample_types/{sample_type}/output/cohort_transcript_analysis/{sample_type}_transcript_usage_sample_qc.tsv",
     params:
         outprefix      = lambda wc: _ctx_dir(wc.cohort_id, wc.bed_id, wc.sample_type) + "/" + wc.sample_type,
-        method         = _ctx_method,
         n_thr          = lambda wc: _cja_n_threshold(_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)),
         min_gene_reads = config.get("cohort_tx_min_gene_reads", 50),
         min_usage      = config.get("cohort_tx_min_usage", 0.05),
@@ -227,7 +226,6 @@ rule _9F_fit_and_score_transcript_usage:
         python -u {params.script} \\
             --tx-matrix      {input.tx_matrix} \\
             --outprefix      {params.outprefix} \\
-            --method         {params.method} \\
             --n-threshold    {params.n_thr} \\
             --min-gene-reads {params.min_gene_reads} \\
             --min-usage      {params.min_usage} \\
@@ -252,9 +250,8 @@ rule _9G_identify_transcript_usage_outliers:
         isoform_alias      = _cohort_outdir + "/{bed_id}/output/sample_types/{sample_type}/output/cohort_transcript_analysis/{sample_type}_transcript_usage_outliers_{tx_thr}_alias.tsv",
         landscape_alias    = _cohort_outdir + "/{bed_id}/output/sample_types/{sample_type}/output/cohort_transcript_analysis/{sample_type}_gene_isoform_landscape_outliers_{tx_thr}_alias.tsv",
     wildcard_constraints:
-        tx_thr = "(z|padj)[0-9.]+_delta[0-9.]+_tvd[0-9.]+",
+        tx_thr = "padj[0-9.]+_delta[0-9.]+_tvd[0-9.]+",
     params:
-        method      = _ctx_method,
         filter_args = _ctx_filter_args,
         alias_args  = lambda wc: _quoted(alias_map_args(GROUPS[_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)])),
         script      = workflow.basedir + "/scripts/_9G_identify_transcript_usage_outliers.py",
@@ -271,7 +268,6 @@ rule _9G_identify_transcript_usage_outliers:
             --isoform-scores    {input.isoform_scores} \\
             --landscape-scores  {input.landscape_scores} \\
             --sample-qc         {input.sample_qc} \\
-            --method            {params.method} \\
             {params.filter_args} \\
             --isoform-outfile   {output.isoform_outliers} \\
             --landscape-outfile {output.landscape_outliers} \\

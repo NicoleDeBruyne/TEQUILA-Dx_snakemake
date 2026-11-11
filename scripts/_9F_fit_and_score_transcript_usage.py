@@ -1,4 +1,11 @@
 # 9F - isoform usage outliers across a group. scored per isoform, and per gene for the overall isoform mix
+#
+# Every fit is leave-one-out, as against GTEx (a sample is never in its own fit): each sample is tested against a
+# fit to the OTHER reference samples - beta-binomial per isoform, Dirichlet-multinomial for the isoform mix - and its
+# delta usage against the others' 1st-99th percentiles. Step 9 only runs for groups of at least
+# cohort_jxn_beta_min_samples samples, so there is no modified-z variant. The
+# isoform fits are the GTEx ones (cohort_fits.py, shared with 8B). A gene is tested when every sample's fit has at
+# least --n-threshold other samples.
 
 import argparse
 import concurrent.futures
@@ -9,15 +16,13 @@ import zlib
 import numpy as np
 import pandas as pd
 from scipy.special import digamma, gammaln, polygamma
-from scipy.stats import beta, betabinom
+from scipy.stats import betabinom
 from statsmodels.stats.multitest import multipletests
 
 from transcript_outliers import QC_FAIL, QC_PASS, call_outliers, outlier_gene_counts, qc_threshold
+from cohort_fits import loo_beta, loo_range
 
-MODZ_CONST = 0.6745
-MEANAD_CONST = 0.7979
 OTHER = "other"
-TRIM_MIN_SAMPLES = 30
 
 
 def parse_args():
@@ -30,8 +35,7 @@ def parse_args():
                     "isoform mix and the sample's counts are tested with a Dirichlet-multinomial (simulated p-value). "
                     "modified_zscore (small cohorts): modified z-scores of each isoform's usage and of the total "
                     "variation distance (TVD) of the sample's isoform mix from the cohort median. Every sample also "
-                    "gets nearest_tvd: the TVD to the closest other sample (fewer than 30 samples), or to the "
-                    "(k+1)-th closest after skipping ceil(1% of the others) (30 or more), the effect size that "
+                    "gets nearest_tvd: the TVD to the closest other sample, the effect size that "
                     "isoform mix outliers are gated on. Sample QC: outliers are called with the 9G thresholds and "
                     "any sample whose number of genes with an isoform or isoform-mix outlier exceeds the group "
                     "median + --qc-mad-multiplier x MAD (MAD floored at 1) fails QC; the cohort is then refitted "
@@ -45,7 +49,6 @@ def parse_args():
                         "<outprefix>_gene_isoform_landscape_scores.tsv.gz, <outprefix>_transcript_usage_matrix.tsv and "
                         "<outprefix>_transcript_usage_gene_status.tsv (every gene: tested or why not, and each "
                         "sample's gene read count).")
-    p.add_argument("--method", required=True, choices=["beta_binomial", "modified_zscore"])
     p.add_argument("--n-threshold", type=int, required=True,
                    help="Minimum number of samples passing --min-gene-reads for a gene to be tested.")
     p.add_argument("--min-gene-reads", type=float, default=50,
@@ -57,35 +60,15 @@ def parse_args():
     p.add_argument("--rescale-factor", type=float, default=1e-3,
                    help="Usage is rescaled away from 0 and 1 before fitting: u*(1-K*eps)+eps for K categories.")
     p.add_argument("--dm-simulations", type=int, default=10000,
-                   help="Maximum Dirichlet-multinomial simulations per sample and gene (beta_binomial method).")
+                   help="Maximum Dirichlet-multinomial simulations per sample and gene.")
     p.add_argument("--padj", type=float, default=0.05, help="Sample QC outlier calling (as 9G): maximum padj.")
-    p.add_argument("--z", type=float, default=3.5, help="Sample QC outlier calling (as 9G): minimum |modified z|.")
     p.add_argument("--delta", type=float, default=0.1, help="Sample QC outlier calling (as 9G): minimum |delta_usage|.")
-    p.add_argument("--tvd", type=float, default=0.1, help="Sample QC outlier calling (as 9G): minimum nearest_tvd.")
+    p.add_argument("--tvd", type=float, default=0.1, help="Sample QC outlier calling (as 9G): minimum nearest_tvd (to the nearest other sample).")
     p.add_argument("--qc-mad-multiplier", type=float, default=5.0,
                    help="A sample fails QC when its outlier gene count exceeds median + this x MAD. 0 turns QC off.")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--threads", type=int, default=1)
     return p.parse_args()
-
-
-# 1st-99th percentile of everyone except the sample itself, otherwise an outlier widens its own range
-def leave_one_out_range(x, ref):
-    lo, hi = np.full(len(x), np.nan), np.full(len(x), np.nan)
-    vals = np.sort(x[ref], kind="stable")
-    n = len(vals)
-    for j in range(len(x)):
-        if ref[j]:
-            others = np.delete(vals, np.searchsorted(vals, x[j]))
-        else:
-            others = vals
-        m = len(others)
-        if m < 1:
-            continue
-        k = 0 if n < TRIM_MIN_SAMPLES else int(np.ceil((n - 1) * 0.01))
-        k = min(k, (m - 1) // 2)
-        lo[j], hi[j] = others[k], others[m - 1 - k]
-    return lo, hi
 
 
 # how far each sample's isoform mix is from its closest neighbour
@@ -94,42 +77,14 @@ def nearest_tvd(usage, ref):
     dist = 0.5 * np.abs(usage[:, :, None] - usage[:, None, :]).sum(axis=0)
     np.fill_diagonal(dist, np.inf)
     dist = dist[:, ref]
-    k = 0 if n_ref < TRIM_MIN_SAMPLES else int(np.ceil((n_ref - 1) * 0.01))
-    return np.sort(dist, axis=1)[:, min(k, max(n_ref - 2, 0))]
-
-
-def fit_beta(x, tol):
-    var = float(np.var(x))
-    if var < tol:
-        m = float(np.clip(np.median(x), tol, 1.0 - tol))
-        k = max(m * (1.0 - m) / tol - 1.0, tol)
-        return m * k, (1.0 - m) * k
-    try:
-        a, b, *_ = beta.fit(x, floc=0, fscale=1)
-        if np.isfinite(a) and np.isfinite(b) and a > 0 and b > 0:
-            return float(a), float(b)
-    except Exception:
-        pass
-    mean = float(np.mean(x))
-    k = max(mean * (1.0 - mean) / var - 1.0, tol)
-    return mean * k, (1.0 - mean) * k
+    # the single nearest other sample (no skipping), so a mix must differ from every other sample
+    return np.sort(dist, axis=1)[:, 0]
 
 
 def betabinom_two_sided(k, n, a, b):
     lte = betabinom.cdf(k, n, a, b)
     gte = betabinom.cdf(n - k, n, b, a)
     return float(np.clip(2.0 * min(lte, gte), 0.0, 1.0))
-
-
-def modz_fit(x, tol):
-    med = float(np.median(x))
-    mad = float(np.median(np.abs(x - med)))
-    if mad < tol:
-        meanad = float(np.mean(np.abs(x - med)))
-        if meanad < tol:
-            return med, None
-        mad = meanad * (MODZ_CONST / MEANAD_CONST)
-    return med, mad
 
 
 # Dirichlet-multinomial fit for the whole isoform mix + a Monte Carlo p-value
@@ -190,7 +145,7 @@ def score_gene(task):
     n_used = int((use & ref_all).sum())
     status = dict(gene=gene, n_samples_used=n_used, n_isoforms_tested=0,
                   **{s: r for s, r in zip(samples, np.round(gene_reads, 2))})
-    if n_used < a["n_threshold"]:
+    if n_used - 1 < a["n_threshold"]:  # each sample's fit is to the others: n_threshold of them needed
         return gene, None, None, None, dict(status, status="low_n")
     # low usage / low count isoforms get pooled into 'other', they're mostly noise
     C = counts[:, use]
@@ -215,29 +170,30 @@ def score_gene(task):
     n_tested = int(keep.sum())
     rng = np.random.default_rng([a["seed"], zlib.crc32(gene.encode())])
 
+    # every fit leaves the sample out (cohort_fits): reference samples are fitted without themselves, samples that
+    # failed sample QC (not reference) against all reference samples
+    U_t = cat_usage[:n_tested]
+    R_t = U_t * (1 - 2 * eps) + eps
+    fit_mat = np.where(ref[None, :], R_t, np.nan)
+    P1, P99 = loo_range(np.where(ref[None, :], U_t, np.nan))
+    DELTA = np.where(U_t > P99, U_t - P99, np.where(U_t < P1, U_t - P1, 0.0))
+    NF, AL, BE, EX = loo_beta(fit_mat, eps, a["n_threshold"])
     iso_rows = []
     for i in range(n_tested):
-        u = cat_usage[i]
-        r = u * (1 - 2 * eps) + eps
-        p1, p99 = leave_one_out_range(u, ref)
-        delta = np.where(u > p99, u - p99, np.where(u < p1, u - p1, 0.0))
-        base = dict(gene=gene, transcript_id=names[i], n=n_used)
-        if a["method"] == "beta_binomial":
-            al, be = fit_beta(r[ref], eps)
-            for j in range(n_scored):
+        u = U_t[i]
+        base = dict(gene=gene, transcript_id=names[i])
+        for j in range(n_scored):
+            row = dict(sample=S[j], **base, n=int(NF[i, j]), gene_reads=N[j], transcript_reads=cat_counts[i, j],
+                       usage=u[j], p1=P1[i, j], p99=P99[i, j], delta_usage=DELTA[i, j])
+            al, be = AL[i, j], BE[i, j]
+            if isinstance(al, str):
+                row.update(alpha=al, beta=be, expected_usage=al, p_value=np.nan)
+            else:
                 k = int(round(cat_counts[i, j]))
                 nn = int(round(N[j]))
-                iso_rows.append(dict(sample=S[j], **base, gene_reads=N[j], transcript_reads=cat_counts[i, j],
-                                     usage=u[j], p1=p1[j], p99=p99[j], delta_usage=delta[j], alpha=al, beta=be,
-                                     expected_usage=al / (al + be),
-                                     p_value=betabinom_two_sided(min(k, nn), nn, al, be)))
-        else:
-            med, mad = modz_fit(r[ref], eps)
-            for j in range(n_scored):
-                z = MODZ_CONST * (r[j] - med) / mad if mad else np.nan
-                iso_rows.append(dict(sample=S[j], **base, gene_reads=N[j], transcript_reads=cat_counts[i, j],
-                                     usage=u[j], p1=p1[j], p99=p99[j], delta_usage=delta[j], median=med,
-                                     mad=mad if mad else "no_variance", modz=z if mad else "no_variance"))
+                row.update(alpha=al, beta=be, expected_usage=al / (al + be),
+                           p_value=betabinom_two_sided(min(k, nn), nn, al, be))
+            iso_rows.append(row)
 
     # per gene: TVD between each sample's mix and the median of the others
     tvd = np.empty(n_scored)
@@ -256,24 +212,17 @@ def score_gene(task):
     near = nearest_tvd(cat_usage, ref)
     land_rows = []
     other_usage = cat_usage[-1] if names[-1] == OTHER else np.zeros(n_scored)
-    base = dict(gene=gene, n_isoforms_tested=n_tested, n=n_used)
-    if a["method"] == "beta_binomial":
-        P = (cat_usage * (1 - K * eps) + eps).T
-        alpha = fit_dirichlet(P[ref])
-        X = np.rint(cat_counts).astype(np.int64).T
-        for j in range(n_scored):
-            land_rows.append(dict(sample=S[j], **base, gene_reads=N[j], other_usage=other_usage[j], tvd=tvd[j],
-                                  nearest_tvd=near[j], max_shift_transcript=shift_tx[j], max_shift=shift_val[j],
-                                  dirichlet_precision=float(alpha.sum()),
-                                  p_value=dm_pvalue(X[j], alpha, a["dm_simulations"], rng)))
-    else:
-        med, mad = modz_fit(tvd[ref], eps)
-        for j in range(n_scored):
-            z = MODZ_CONST * (tvd[j] - med) / mad if mad else np.nan
-            land_rows.append(dict(sample=S[j], **base, gene_reads=N[j], other_usage=other_usage[j], tvd=tvd[j],
-                                  nearest_tvd=near[j], max_shift_transcript=shift_tx[j], max_shift=shift_val[j],
-                                  tvd_median=med,
-                                  tvd_mad=mad if mad else "no_variance", modz=z if mad else "no_variance"))
+    base = dict(gene=gene, n_isoforms_tested=n_tested)
+    P = (cat_usage * (1 - K * eps) + eps).T
+    X = np.rint(cat_counts).astype(np.int64).T
+    idx = np.arange(n_scored)
+    for j in range(n_scored):
+        alpha = fit_dirichlet(P[ref & (idx != j)])  # Dirichlet fit to the other (reference) samples
+        land_rows.append(dict(sample=S[j], **base, n=int((ref & (idx != j)).sum()), gene_reads=N[j],
+                              other_usage=other_usage[j], tvd=tvd[j], nearest_tvd=near[j],
+                              max_shift_transcript=shift_tx[j], max_shift=shift_val[j],
+                              dirichlet_precision=float(alpha.sum()),
+                              p_value=dm_pvalue(X[j], alpha, a["dm_simulations"], rng)))
 
     mat = pd.DataFrame(np.full((K, len(samples)), np.nan), columns=samples)
     mat.loc[:, S] = cat_usage
@@ -310,12 +259,8 @@ def score_cohort(tx, samples, ref_all, settings, threads):
                 land.extend(land_rows)
                 mats.append(mat)
     print("Genes: " + ", ".join(f"{v} {k}" for k, v in sorted(status.items())))
-    if settings["method"] == "beta_binomial":
-        iso_cols = ["alpha", "beta", "expected_usage", "p_value"]
-        land_cols = ["dirichlet_precision", "p_value"]
-    else:
-        iso_cols = ["median", "mad", "modz"]
-        land_cols = ["tvd_median", "tvd_mad", "modz"]
+    iso_cols = ["alpha", "beta", "expected_usage", "p_value"]
+    land_cols = ["dirichlet_precision", "p_value"]
     iso_df = pd.DataFrame(iso, columns=["sample", "gene", "transcript_id", "gene_reads", "transcript_reads", "usage",
                                         "n", "p1", "p99", "delta_usage"] + iso_cols)
     land_df = pd.DataFrame(land, columns=["sample", "gene", "gene_reads", "n_isoforms_tested", "other_usage", "n",
@@ -331,15 +276,15 @@ def main():
     t0 = time.time()
     tx = pd.read_csv(args.tx_matrix, sep="\t")
     samples = [c for c in tx.columns if c not in ("transcript_id", "gene_id")]
-    print(f"{len(tx)} transcripts, {tx['gene_id'].nunique()} genes, {len(samples)} samples; method {args.method}")
-    settings = dict(method=args.method, n_threshold=args.n_threshold, min_gene_reads=args.min_gene_reads,
+    print(f"{len(tx)} transcripts, {tx['gene_id'].nunique()} genes, {len(samples)} samples")
+    settings = dict(n_threshold=args.n_threshold, min_gene_reads=args.min_gene_reads,
                     min_usage=args.min_usage, min_reads=args.min_reads, rescale_factor=args.rescale_factor,
                     dm_simulations=args.dm_simulations, seed=args.seed)
     ref_all = np.ones(len(samples), dtype=bool)
     iso_df, land_df, mats, status_rows = score_cohort(tx, samples, ref_all, settings, args.threads)
 
     # sample QC: samples with way too many outlier genes get dropped and everything is refit
-    iso_out, land_out = call_outliers(iso_df, land_df, args.method, args.padj, args.z, args.delta, args.tvd)
+    iso_out, land_out = call_outliers(iso_df, land_df, args.padj, args.delta, args.tvd)
     counts = outlier_gene_counts(iso_out, land_out, samples)
     flagged = []
     thr, med, mad = (np.inf, np.nan, np.nan)

@@ -130,6 +130,7 @@ rule _3C_check_phasing_vs_wgs:
     output:
         sites = "{outdir}/phasing_vs_wgs/{sample}_phasing_vs_wgs_sites.tsv",
         genes = "{outdir}/phasing_vs_wgs/{sample}_phasing_vs_wgs_genes.tsv",
+        reads = "{outdir}/phasing_vs_wgs/{sample}_phasing_vs_wgs_reads.tsv",
     params:
         min_depth = config.get("phasing_check_min_depth", 5),
         min_frac  = config.get("phasing_check_min_frac", 0.8),

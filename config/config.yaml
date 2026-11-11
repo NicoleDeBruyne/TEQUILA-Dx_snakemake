@@ -12,7 +12,8 @@ junction_analysis: true
 cohort_junction_analysis: true
 cohort_transcript_analysis: true
 merge_results: true
-softclip_analysis: false   # temporary step 11: unexplained soft-clip clusters (needs untrimmed reads)
+softclip_analysis: false   # step 11: recurrent soft-clip sites per sample (needs untrimmed reads)
+mei_analysis: false   # step 12: mobile element insertions (insertions and soft clips matching Alu/L1/SVA/HERV-K)
 qc: true
 gene_quantification: true
 hit_reports: true           # per-sample final report PDF + HTML review page (rule _10Q)
@@ -162,12 +163,13 @@ cohort_jxn_phasing_threshold: 0.5    # only calculate hap1/hap2 values when phas
 # Each sample's delta is measured against the range of the other samples: their min/max when fewer than 30 samples have a value,
 # otherwise after trimming ceil(1% of the other samples) from each end. Applies to the cohort junction and transcript analyses.
 
-# Cohort-level transcript (isoform) analysis (AMALGAM); runs only for groups with at least cohort_jxn_beta_min_samples samples and uses the beta-binomial padj and delta thresholds above
+# Cohort-level transcript (isoform) analysis (AMALGAM); runs only for groups with at least cohort_jxn_beta_min_samples samples, always beta-binomial (isoforms) and Dirichlet-multinomial (isoform mix), leave-one-out; delta is cohort_jxn_beta_delta_threshold, padj is cohort_tx_padj_threshold
 cohort_tx_min_gene_reads: 100    # a sample is used for a gene only if it has at least this many reads on the gene (sum of its AMALGAM transcript counts)
 cohort_tx_min_usage: 0.05    # an isoform is tested if, in at least one used sample, it has at least this usage...
 cohort_tx_min_reads: 10    # ...and at least this many reads; all other isoforms of the gene are pooled into 'other'
-cohort_tx_tvd_threshold: 0.1    # isoform-mix outliers need at least this total variation distance (TVD) to the nearest other sample (same trimming as delta)
-cohort_tx_dm_simulations: 10000    # Dirichlet-multinomial simulations per sample and gene (beta_binomial method)
+cohort_tx_padj_threshold: 0.01    # isoform outliers (single isoform and isoform mix) need padj at most this (beta-binomial / Dirichlet-multinomial)
+cohort_tx_tvd_threshold: 0.1    # isoform-mix outliers need at least this total variation distance (TVD) to the nearest other sample
+cohort_tx_dm_simulations: 10000    # Dirichlet-multinomial simulations per sample and gene
 cohort_tx_qc_mad_multiplier: 5    # isoform sample QC: a sample whose number of genes with an isoform outlier exceeds the group median + this x MAD (MAD floored at 1) fails QC: it is left out of the reference distributions and its isoform outliers are not used for tiering; 0 turns the QC off
 
 # QC / plotting: reference tissues and colors used in sample-type plots
@@ -197,11 +199,28 @@ hit_report_top_n: 0          # top-ranked hit genes per sample; 0 = every hit
 hit_report_max_tier: 5       # leave out genes with a higher (weaker) tier
 hit_report_max_reads: 500    # reads drawn per alignment track (coverage always uses all reads)
 softclip_genes: []    # only analyse these panel genes; [] for every panel gene
-softclip_alu_annotation: ""    # optional Alu annotation (BED or GTF); oligo(dT) artifacts inside an Alu become "alu-polyA" (treated as real ends)
-softclip_min_clip: 50    # only soft clips the read-end classifier labels "unknown" and at least this long are clustered (exact breakpoint)
-softclip_consensus_len: 50    # clipped bases next to the breakpoint used for the abPOA consensus (requires pyabpoa)
-softclip_min_reads: 10    # an outlier cluster needs at least this many clipped reads...
-softclip_min_fraction: 0.2    # ...at least this fraction of the gene's reads aligned at that base clipped...
-softclip_min_identity: 0.75    # ...and a median identity of clips to their consensus of at least this
-softclip_present_fraction: 0.05    # a sample "has" a site (same gene, side, exact base) when at least 2 reads and this clipped fraction
-softclip_sample_fraction: 0.05    # outliers: fewer than this fraction of the group's samples, other than the sample itself, have the site
+softclip_samples: []    # test run: only these samples, merged into <output_dir>/softclip_analysis/test_softclip_summary.tsv; [] for every sample
+softclip_min_clip: 100    # soft clips at least this long count; clips that look like oligo(dT) or TSO priming next to the alignment are dropped
+softclip_min_reads: 15    # a site needs at least this many clipped reads at the same base and side...
+softclip_min_fraction: 0.25    # ...making up at least this fraction of the reads covering that base
+softclip_min_identity: 0.75    # ...and whose clips share a sequence: median identity of the 50 clipped bases next to the breakpoint to the most typical clip
+softclip_present_min_reads: 2    # another sample "has" a site with at least this many clips at that base and side...
+softclip_present_fraction: 0.05    # ...making up at least this fraction of the reads covering it
+softclip_max_local_fraction: 0.5    # hits: at most this fraction of clipped reads may have the clip aligning nearby (< 100 kb, same chromosome) = unannotated junction/deletion, not an insertion; 1 = off
+softclip_sample_fraction: 0.01    # hits: fewer than this fraction of the other samples of the same type have the site
+
+# ---- step 12: mobile element insertions ----
+mei_library: resources/mei_consensus.fa   # consensus sequences, built by scripts/make_mei_library.py (Dfam)
+mei_min_len: 50          # insertions (CIGAR I) and soft clips at least this long are checked
+mei_min_identity: 0.8    # an MEI read: best alignment to the library at least this identical...
+mei_min_aln: 50          # ...over at least this many of the read's bases
+mei_min_site_reads: 3        # align only breakpoints (mei_site_bin-bp bins) seen in at least this many reads
+mei_site_bin: 10
+mei_max_reads_per_site: 50   # reads aligned per bin at most; support is scaled back up (est_support)
+mei_priming_window: 50   # record (not filter) oligo(dT)/TSO priming within this many clip bases of the alignment
+mei_sample_fraction: 0   # 12B: unique = at most this fraction of the type's other samples have the site
+mei_present_min_reads: 1 # another sample "has" a site with this many MEI reads of the family...
+mei_present_window: 20   # ...within this many bases of the breakpoint
+mei_min_reads: 10        # 12B candidates: unique sites with at least this many supporting reads...
+mei_min_fraction: 0.2    # ...making up at least this fraction of the reads at the site...
+mei_max_priming_fraction: 1.0  # ...and at most this fraction of them flagged as oligo(dT)/TSO priming (1 = off)

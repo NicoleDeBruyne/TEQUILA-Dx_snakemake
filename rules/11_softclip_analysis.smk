@@ -1,9 +1,7 @@
-# step 11 - soft clip analysis, to catch insertions / structural stuff that shows up at read ends
-
-def _softclip_alu_arg(wc):
-    path = config.get("softclip_alu_annotation") or ""
-    return ("--alu " + shlex.quote(str(path))) if path else ""
-
+# step 11 - recurrent soft clips: positions where >= softclip_min_reads reads are clipped (>= softclip_min_clip bp,
+# not oligo(dT)/TSO priming next to the alignment) at the same base, make up >= softclip_min_fraction of the reads
+# covering it, and share a sequence (median identity to the medoid clip >= softclip_min_identity). 11B then keeps the
+# sites that fewer than softclip_sample_fraction of the other samples of the same type have.
 
 def _softclip_genes_arg(wc):
     genes = config.get("softclip_genes") or []
@@ -12,104 +10,92 @@ def _softclip_genes_arg(wc):
     return ("--genes " + " ".join(shlex.quote(str(g)) for g in genes)) if genes else ""
 
 
-# haplotype BAMs only exist when read phasing is on
-def _softclip_mapping(wc):
-    return _sample_gene_bam_mapping(wc.sample) if flag("phase_reads") else []
-
-
-# 11A classify read ends per sample
-rule _11A_classify_read_ends:
+# 11A per sample
+rule _11A_find_softclip_sites:
     input:
-        bam     = lambda wc: SAMPLES[wc.sample]["bam"],
-        bed     = lambda wc: SAMPLES[wc.sample]["bed"],
-        gtf     = config["annotation"],
-        mapping = _softclip_mapping,
+        bam = lambda wc: SAMPLES[wc.sample]["bam"],
+        bed = lambda wc: SAMPLES[wc.sample]["bed"],
     output:
-        clusters = "{outdir}/softclip_analysis/{sample}_softclip_clusters.tsv",
-        counts   = "{outdir}/softclip_analysis/{sample}_read_end_counts.tsv",
+        sites  = "{outdir}/softclip_analysis/{sample}_softclip_sites.tsv",
+        present = "{outdir}/softclip_analysis/{sample}_softclip_present.tsv",
+        timing = "{outdir}/softclip_analysis/{sample}_softclip_timing.tsv",
     params:
-        genome      = config["genome"],
-        alu_arg     = _softclip_alu_arg,
-        genes_arg   = _softclip_genes_arg,
-        mapping_arg = lambda wc, input: ("--gene-bam-mapping " + str(input.mapping)) if input.mapping else "",
-        min_clip    = config.get("softclip_min_clip", 50),
-        cons_len    = config.get("softclip_consensus_len", 50),
-        script      = workflow.basedir + "/scripts/_11A_classify_read_ends.py",
-    threads: lambda wc: _rule_threads(wc, "softclip")
-    resources:
-        mem_mb  = lambda wc, threads, attempt: max(8192, int(attempt * threads * 2 * 1024)),
-        runtime = config["time"],
-    log:
-        "{outdir}/../logs/{sample}_11A_classify_read_ends.log"
-    shell:
-        """
-        mkdir -p $(dirname {output.clusters}) $(dirname {log})
-        python -u {params.script} \\
-            --sample           {wildcards.sample} \\
-            --bam              {input.bam} \\
-            --bed              {input.bed} \\
-            --gtf              {input.gtf} \\
-            --genome           {params.genome} \\
-            {params.alu_arg} \\
-            {params.genes_arg} \\
-            {params.mapping_arg} \\
-            --min-clip         {params.min_clip} \\
-            --consensus-len    {params.cons_len} \\
-            --threads          {threads} \\
-            --clusters-outfile {output.clusters} \\
-            --counts-outfile   {output.counts} \\
-        2>&1 | tee {log}
-        """
-
-
-def _softclip_group_samples(wc):
-    return GROUPS[_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)]
-
-
-def _softclip_dir():
-    return _cohort_outdir + "/{bed_id}/output/sample_types/{sample_type}/output/softclip_analysis"
-
-
-# 11B clusters that only one sample in the group has
-rule _11B_find_softclip_outliers:
-    input:
-        clusters = lambda wc: [str(SAMPLES[s]["outdir"]) + "/softclip_analysis/" + str(s) + "_softclip_clusters.tsv"
-                               for s in _softclip_group_samples(wc)],
-    output:
-        outliers = _softclip_dir() + "/{sample_type}_softclip_outliers.tsv",
-        all_tsv  = _softclip_dir() + "/{sample_type}_softclip_clusters_all.tsv",
-        pdf      = _softclip_dir() + "/{sample_type}_softclip_outliers.pdf",
-    params:
-        samples         = _softclip_group_samples,
-        min_reads       = config.get("softclip_min_reads", 10),
-        min_fraction    = config.get("softclip_min_fraction", 0.2),
-        min_identity    = config.get("softclip_min_identity", 0.75),
-        present_frac    = config.get("softclip_present_fraction", 0.05),
-        max_sample_frac = config.get("softclip_sample_fraction", 0.05),
-        title           = lambda wc: f"{wc.bed_id} {wc.sample_type}: unexplained soft-clip clusters",
-        alias_args      = lambda wc: _quoted(alias_map_args(_softclip_group_samples(wc))),
-        script          = workflow.basedir + "/scripts/_11B_find_softclip_outliers.py",
+        genes_arg = _softclip_genes_arg,
+        min_clip  = config.get("softclip_min_clip", 100),
+        adapt_win = config.get("softclip_adapter_window", 50),
+        min_term  = config.get("softclip_min_terminating_fraction", 0.9),
+        min_reads = config.get("softclip_min_reads", 15),
+        min_frac  = config.get("softclip_min_fraction", 0.3),
+        min_ident = config.get("softclip_min_identity", 0.75),
+        pres_frac = config.get("softclip_present_fraction", 0.05),
+        pres_n    = config.get("softclip_present_min_reads", 2),
+        rep_score = config.get("softclip_repeat_score", 0.75),
+        script    = workflow.basedir + "/scripts/_11A_find_softclip_sites.py",
     threads: 1
     resources:
-        mem_mb  = lambda wc, attempt: attempt * 1024 * 4,
-        runtime = 60,
+        mem_mb  = lambda wc, attempt: attempt * 8192,
+        runtime = config["time"],
     log:
-        _cohort_outdir + "/{bed_id}/output/sample_types/{sample_type}/logs/{sample_type}_11B_find_softclip_outliers.log"
+        "{outdir}/../logs/{sample}_11A_find_softclip_sites.log"
     shell:
         """
-        mkdir -p $(dirname {output.outliers}) $(dirname {log})
+        mkdir -p $(dirname {output.sites}) $(dirname {log})
         python -u {params.script} \\
-            --samples             {params.samples} \\
-            --cluster-files       {input.clusters} \\
-            --min-reads           {params.min_reads} \\
-            --min-fraction        {params.min_fraction} \\
-            --min-identity        {params.min_identity} \\
-            --present-fraction    {params.present_frac} \\
-            --max-sample-fraction {params.max_sample_frac} \\
-            --title               {params.title:q} \\
-            --all-outfile         {output.all_tsv} \\
-            --outliers-outfile    {output.outliers} \\
-            --plot-outfile        {output.pdf} \\
-            --alias-map {params.alias_args} \\
-        2>&1 | tee {log}
+            --sample         {wildcards.sample} \\
+            --bam            {input.bam} \\
+            --bed            {input.bed} \\
+            {params.genes_arg} \\
+            --min-clip       {params.min_clip} \\
+            --adapter-window {params.adapt_win} \\
+            --min-terminating-fraction {params.min_term} \\
+            --min-reads      {params.min_reads} \\
+            --min-fraction   {params.min_frac} \\
+            --min-identity   {params.min_ident} \\
+            --present-fraction   {params.pres_frac} \\
+            --present-min-reads  {params.pres_n} \\
+            --present-outfile    {output.present} \\
+            --repeat-score       {params.rep_score} \\
+            --sites-outfile  {output.sites} \\
+            --timing-outfile {output.timing} \\
+        > {log} 2>&1
+        """
+
+
+def _softclip_sample_files(samples, kind):
+    return [str(SAMPLES[s]["outdir"]) + "/softclip_analysis/" + str(s) + "_softclip_" + kind + ".tsv" for s in samples]
+
+
+_softclip_group_dir = (config["output_dir"] + "/{cohort_id}/{bed_id}/output/sample_types/{sample_type}/output/"
+                       "softclip_analysis")
+
+
+# 11B merge per sample-type group (with softclip_samples set, only those samples of the group), and keep the
+# sites present in fewer than softclip_sample_fraction of the other samples merged together
+rule _11B_merge_softclip_sites:
+    input:
+        sites   = lambda wc: _softclip_sample_files(softclip_group_samples(_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)), "sites"),
+        present = lambda wc: _softclip_sample_files(softclip_group_samples(_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)), "present"),
+        timings = lambda wc: _softclip_sample_files(softclip_group_samples(_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)), "timing"),
+    output:
+        sites   = _softclip_group_dir + "/{sample_type}_softclip_sites_all.tsv",
+        summary = _softclip_group_dir + "/{sample_type}_softclip_summary.tsv",
+    params:
+        max_frac = config.get("softclip_sample_fraction", 0),
+        qc_mad   = config.get("softclip_qc_mad_multiplier", 5),
+        max_local = config.get("softclip_max_local_fraction", 0.5),
+        script   = workflow.basedir + "/scripts/_11B_merge_softclip_sites.py",
+    threads: 1
+    resources:
+        mem_mb  = 4096,
+        runtime = 30,
+    log:
+        config["output_dir"] + "/{cohort_id}/{bed_id}/output/sample_types/{sample_type}/logs/{sample_type}_11B_merge_softclip_sites.log"
+    shell:
+        """
+        mkdir -p $(dirname {log})
+        python -u {params.script} --sites {input.sites} --present {input.present} --timings {input.timings} \\
+            --max-sample-fraction {params.max_frac} \\
+            --qc-mad-multiplier {params.qc_mad} \\
+            --max-local-fraction {params.max_local} \\
+            --sites-outfile {output.sites} --summary-outfile {output.summary} 2>&1 | tee {log}
         """

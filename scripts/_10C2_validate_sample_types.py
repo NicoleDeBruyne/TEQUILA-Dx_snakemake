@@ -492,7 +492,7 @@ def run_pca(ref_psi: dict,
     for name, idx in query_idx.items():
         group_of[idx], kind_of[idx], color_of[idx] = name, "query", to_hex(query_pal[name])
     coord_df = pd.DataFrame({"sample": combined.index, "group": group_of,
-                             "kind": kind_of, "color": color_of})
+                             "kind": kind_of, "color": color_of, "n_junctions": n_jxns})
     for i in range(n_pc):
         coord_df[f"PC{i+1}"] = coords[:, i]
         coord_df[f"PC{i+1}_var_pct"] = var_exp[i]

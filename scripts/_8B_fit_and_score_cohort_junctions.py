@@ -1,5 +1,13 @@
 # 8B - fit each junction metric across the group (beta-binomial or modified z) and score every sample
 # and haplotype against the rest
+#
+# Every fit is leave-one-out, as against GTEx (a sample is never in its own fit): each sample (and its haplotypes)
+# is tested against a fit to all the OTHER samples of the group - beta-binomial, or median/MAD for the modified z -
+# and its delta is measured against the others' 1st-99th percentiles. The fits follow the GTEx ones (5B1/5B2),
+# including the fixed fit alpha = mean/tol, beta = (1-mean)/tol when the samples barely vary; they're in
+# cohort_fits.py, shared with 9F. n_<metric> is the number of samples in that sample's fit (n - 1 when the sample
+# has a value). Two samples sharing the same aberrant junction still sit in each other's fit, which widens it;
+# such recurrent events can miss significance.
 
 from __future__ import annotations
 
@@ -13,12 +21,12 @@ from typing import List, Optional, Tuple
 import numpy as np
 import pandas as pd
 import concurrent.futures
-from scipy.stats import betabinom, beta
-from scipy.special import digamma, polygamma
+from scipy.stats import betabinom
 from statsmodels.stats.multitest import multipletests
 from pandas.errors import PerformanceWarning
 from bed_utils import load_bed
 from common import OUTPUT_COLS, select_output_columns
+from cohort_fits import MODZ_CONST, loo_beta, loo_modz, loo_range
 
 warnings.filterwarnings("ignore", category=PerformanceWarning)
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -76,107 +84,6 @@ def load_gene_raw_metrics(path: str) -> pd.DataFrame:
     return df
 
 
-# beta fit per feature. (almost) zero variance gets a fixed fit around the median, the MLE falls over there
-def _fit_one_beta(x: np.ndarray, tol: float, n_threshold: int):
-    x = x[np.isfinite(x)]
-    n = len(x)
-    if n < n_threshold: return n, "low_n", "low_n", "low_n"
-    var = float(np.var(x))
-    if var < tol:
-        m = float(np.clip(np.median(x), tol, 1.0 - tol))
-        k = max(m * (1.0 - m) / tol - 1.0, tol)
-        a = m * k; b = (1.0 - m) * k
-        return n, float(a), float(b), float(m)
-    try:
-        a, b, *_ = beta.fit(x, floc=0, fscale=1)
-        return n, float(a), float(b), float(a / (a + b))
-    except Exception:
-        return n, "error", "error", "error"
-
-
-def _fit_beta_rows(args):
-    mat_block, tol, n_threshold = args
-    return [_fit_one_beta(mat_block[i], tol, n_threshold)
-            for i in range(len(mat_block))]
-
-
-def _beta_mle_vectorized(rows: List[np.ndarray]):
-    k = len(rows)
-    n = np.array([len(r) for r in rows], dtype=np.float64)
-    xbar = np.array([r.mean() for r in rows], dtype=np.float64)
-    var = np.array([r.var() for r in rows], dtype=np.float64)
-    s1 = np.array([np.log(r).sum() for r in rows], dtype=np.float64) / n
-    s2 = np.array([np.log1p(-r).sum() for r in rows], dtype=np.float64) / n
-    with np.errstate(divide="ignore", invalid="ignore"):
-        fac = xbar * (1 - xbar) / var - 1
-    a = xbar * fac
-    b = (1 - xbar) * fac
-    bad0 = ~(np.isfinite(a) & np.isfinite(b) & (a > 0) & (b > 0))
-    a[bad0] = 1.0; b[bad0] = 1.0
-    converged = np.zeros(k, dtype=bool)
-    for _ in range(200):
-        ab = a + b
-        f1 = digamma(a) - digamma(ab) - s1
-        f2 = digamma(b) - digamma(ab) - s2
-        t_ab = polygamma(1, ab)
-        j11 = polygamma(1, a) - t_ab
-        j22 = polygamma(1, b) - t_ab
-        j12 = -t_ab
-        det = j11 * j22 - j12 * j12
-        da = (j22 * f1 - j12 * f2) / det
-        db = (j11 * f2 - j12 * f1) / det
-        step = np.ones(k)
-        for _h in range(60):
-            ok = (a - step * da > 0) & (b - step * db > 0)
-            if ok.all():
-                break
-            step = np.where(ok, step, step / 2)
-        a_new = a - step * da
-        b_new = b - step * db
-        done = (np.abs(a_new - a) <= 1e-12 * np.abs(a_new)) & (np.abs(b_new - b) <= 1e-12 * np.abs(b_new))
-        a, b = np.where(converged, a, a_new), np.where(converged, b, b_new)
-        converged |= done
-        if converged.all():
-            break
-    ok = converged & np.isfinite(a) & np.isfinite(b) & (a > 0) & (b > 0)
-    return a, b, ok
-
-
-def fit_beta_dist_chunk(mat, feat_names, tol, n_threshold, threads: int = 1):
-    n = len(mat)
-    if n == 0:
-        return pd.DataFrame(columns=["n", "alpha", "beta_param", "expected"])
-
-    results: List = [None] * n
-    mle_rows, mle_idx = [], []
-    for i in range(n):
-        x = mat[i]
-        x = x[np.isfinite(x)]
-        k = len(x)
-        if k < n_threshold:
-            results[i] = (k, "low_n", "low_n", "low_n"); continue
-        v = float(np.var(x))
-        if v < tol:
-            m = float(np.clip(np.median(x), tol, 1.0 - tol))
-            kk = max(m * (1.0 - m) / tol - 1.0, tol)
-            results[i] = (k, float(m * kk), float((1.0 - m) * kk), float(m)); continue
-        x64 = x.astype(np.float64)
-        if np.any(x64 <= 0) or np.any(x64 >= 1):
-            results[i] = _fit_one_beta(mat[i], tol, n_threshold); continue
-        mle_rows.append(x64); mle_idx.append(i)
-
-    if mle_rows:
-        a, b, ok = _beta_mle_vectorized(mle_rows)
-        for r, i in enumerate(mle_idx):
-            if ok[r]:
-                results[i] = (len(mle_rows[r]), float(a[r]), float(b[r]), float(a[r] / (a[r] + b[r])))
-            else:
-                results[i] = _fit_one_beta(mat[i], tol, n_threshold)
-
-    return pd.DataFrame(results, index=feat_names,
-                        columns=["n", "alpha", "beta_param", "expected"])
-
-
 def _betabinom_test_rows(args):
     usage, coverage, alpha_v, beta_v, val, cov_thresh = args
     valid = (np.isfinite(usage) & np.isfinite(coverage) &
@@ -214,42 +121,9 @@ def beta_binomial_test_chunk(
     return df
 
 
-_MODZ_CONST = 0.6745
-_MEANAD_CONST = 0.7979
+_MODZ_CONST = MODZ_CONST
 
 
-def _fit_one_modz(x: np.ndarray, tol: float, n_threshold: int):
-    x = x[np.isfinite(x)]
-    n = len(x)
-    if n < n_threshold:
-        return n, "low_n", "low_n"
-    med = float(np.median(x))
-    mad = float(np.median(np.abs(x - med)))
-    if mad < tol:
-        meanad = float(np.mean(np.abs(x - med)))
-        if meanad < tol:
-            return n, "no_variance", "no_variance"
-        mad = meanad * (_MODZ_CONST / _MEANAD_CONST)
-    return n, med, mad
-
-
-def _fit_modz_rows(args):
-    mat_block, tol, n_threshold = args
-    return [_fit_one_modz(mat_block[i], tol, n_threshold)
-            for i in range(len(mat_block))]
-
-
-def fit_modz_dist_chunk(mat, feat_names, tol, n_threshold, threads: int = 1):
-    n = len(mat)
-    if n == 0:
-        return pd.DataFrame(columns=["n", "median", "mad"])
-
-    results = [_fit_one_modz(mat[i], tol, n_threshold) for i in range(n)]
-
-    return pd.DataFrame(results, index=feat_names, columns=["n", "median", "mad"])
-
-
-TRIM_MIN_SAMPLES = 30
 
 
 # BH within each sample, not across the whole cohort
@@ -265,35 +139,6 @@ def bh_by_sample(p_values, samples):
 
 
 # range of everyone else, so the sample can't stretch its own range
-def leave_one_out_range(mat: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    mat = np.asarray(mat, dtype=np.float64)
-    n_feat, n_samp = mat.shape
-    p1 = np.full((n_feat, n_samp), np.nan)
-    p99 = np.full((n_feat, n_samp), np.nan)
-    if n_feat == 0 or n_samp == 0:
-        return p1, p99
-    valid = ~np.isnan(mat)
-    n = valid.sum(axis=1)
-    order = np.argsort(np.where(valid, mat, np.inf), axis=1, kind="stable")
-    sorted_vals = np.take_along_axis(mat, order, axis=1)
-    rank = np.empty_like(order)
-    np.put_along_axis(rank, order, np.arange(n_samp)[None, :].repeat(n_feat, axis=0), axis=1)
-    m = np.where(valid, n[:, None] - 1, n[:, None])
-    k = np.where(n[:, None] < TRIM_MIN_SAMPLES, 0, np.ceil(m * 0.01).astype(np.int64))
-    lo = k
-    hi = m - 1 - k
-    shift = valid
-    lo_idx = lo + (shift & (lo >= rank))
-    hi_idx = hi + (shift & (hi >= rank))
-    ok = m >= 1
-    rows = np.arange(n_feat)[:, None].repeat(n_samp, axis=1)
-    lo_c = np.clip(lo_idx, 0, n_samp - 1)
-    hi_c = np.clip(hi_idx, 0, n_samp - 1)
-    p1[ok] = sorted_vals[rows[ok], lo_c[ok]]
-    p99[ok] = sorted_vals[rows[ok], hi_c[ok]]
-    return p1, p99
-
-
 def _run_one_metric(
     combined_df:        pd.DataFrame,
     metric_col:         str,
@@ -359,59 +204,37 @@ def _run_one_metric(
             combined_df[col] = "low_n"
         return combined_df
 
-    # features with too few covered samples just don't get a fit
+    # a sample's fit needs n_threshold other covered samples, otherwise it's "low_n"
     mat        = bulk_wide.to_numpy(dtype=np.float32)
     feat_names = bulk_wide.index.tolist()
 
-    n_valid  = np.sum(~np.isnan(mat), axis=1)
-
-    fit_mask    = n_valid >= n_threshold
-    low_n_names = [feat_names[i] for i in range(len(feat_names)) if not fit_mask[i]]
-    fit_names   = [feat_names[i] for i in range(len(feat_names)) if fit_mask[i]]
-
     if method == "beta_binomial":
-        if fit_names:
-            beta_df = fit_beta_dist_chunk(
-                mat[fit_mask], fit_names, PSI_rescale_factor, n_threshold, threads
-            ).reset_index().rename(
-                columns={"index": fit_id_col, "n": n_col, "alpha": alpha_col,
-                         "beta_param": beta_col, "expected": expected_col})
-        else:
-            beta_df = pd.DataFrame(columns=[fit_id_col, n_col, alpha_col, beta_col, expected_col])
-
-        if low_n_names:
-            low_n_df = pd.DataFrame({
-                fit_id_col:   low_n_names,
-                n_col:        [int(n_valid[i]) for i in range(len(feat_names)) if not fit_mask[i]],
-                alpha_col:    "low_n",
-                beta_col:     "low_n",
-                expected_col: "low_n",
-            })
-            beta_df = pd.concat([beta_df, low_n_df], ignore_index=True)
-
-        combined_df = combined_df.merge(beta_df, on=fit_id_col, how="left")
+        # one fit per feature and sample, leaving that sample out
+        n_loo, a_loo, b_loo, e_loo = loo_beta(mat, PSI_rescale_factor, n_threshold)
+        beta_df = pd.DataFrame({
+            fit_id_col:   np.repeat(np.asarray(feat_names, dtype=object), mat.shape[1]),
+            "sample":     np.tile(np.asarray(bulk_wide.columns, dtype=object), mat.shape[0]),
+            n_col:        n_loo.ravel(),
+            alpha_col:    a_loo.ravel(),
+            beta_col:     b_loo.ravel(),
+            expected_col: e_loo.ravel(),
+        })
+        # haplotype rows use their sample's fit
+        combined_df = combined_df.merge(beta_df, on=[fit_id_col, "sample"], how="left")
         combined_df[n_col] = combined_df[n_col].fillna(0)
         for col in (alpha_col, beta_col, expected_col):
             combined_df[col] = combined_df[col].fillna("low_n")
     else:
-        if fit_names:
-            modz_df = fit_modz_dist_chunk(
-                mat[fit_mask], fit_names, PSI_rescale_factor, n_threshold, threads
-            ).reset_index().rename(
-                columns={"index": fit_id_col, "n": n_col, "median": median_col, "mad": mad_col})
-        else:
-            modz_df = pd.DataFrame(columns=[fit_id_col, n_col, median_col, mad_col])
-
-        if low_n_names:
-            low_n_df = pd.DataFrame({
-                fit_id_col: low_n_names,
-                n_col:      [int(n_valid[i]) for i in range(len(feat_names)) if not fit_mask[i]],
-                median_col: "low_n",
-                mad_col:    "low_n",
-            })
-            modz_df = pd.concat([modz_df, low_n_df], ignore_index=True)
-
-        combined_df = combined_df.merge(modz_df, on=fit_id_col, how="left")
+        # median and MAD of the other samples, for each feature and sample
+        n_loo, med_loo, mad_loo = loo_modz(mat, PSI_rescale_factor, n_threshold)
+        modz_df = pd.DataFrame({
+            fit_id_col: np.repeat(np.asarray(feat_names, dtype=object), mat.shape[1]),
+            "sample":   np.tile(np.asarray(bulk_wide.columns, dtype=object), mat.shape[0]),
+            n_col:      n_loo.ravel(),
+            median_col: med_loo.ravel(),
+            mad_col:    mad_loo.ravel(),
+        })
+        combined_df = combined_df.merge(modz_df, on=[fit_id_col, "sample"], how="left")
         combined_df[n_col] = combined_df[n_col].fillna(0)
         for col in (median_col, mad_col):
             combined_df[col] = combined_df[col].fillna("low_n")
@@ -460,7 +283,7 @@ def _run_one_metric(
         .pivot(index=fit_id_col, columns="sample", values=metric_col)
         .reindex(index=bulk_wide.index, columns=bulk_wide.columns)
     )
-    p1_wide, p99_wide = leave_one_out_range(raw_wide.to_numpy(dtype=np.float64))
+    p1_wide, p99_wide = loo_range(raw_wide.to_numpy(dtype=np.float64))
     range_long = pd.DataFrame({
         fit_id_col: np.repeat(np.asarray(feat_names, dtype=object), mat.shape[1]),
         "sample":   np.tile(np.asarray(bulk_wide.columns, dtype=object), mat.shape[0]),

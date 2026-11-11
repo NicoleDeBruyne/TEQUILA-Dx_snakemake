@@ -1,5 +1,10 @@
 # 3C - check how well the RNA read phasing agrees with the sample's own WGS phasing
 # (only for samples that have a WGS VCF)
+#
+# Also compares the first two --mode runs read by read (<outprefix>_reads.tsv; normally RNA-only vs WGS-aided): of
+# the reads both runs put on a haplotype, how many land on the same one. Hap labels are arbitrary, so within each
+# phase block of the first run (the reads' PS tag; the whole gene when reads carry none) the label pairing that
+# agrees best (same or swapped) is used.
 
 import argparse
 import itertools
@@ -11,6 +16,8 @@ import pysam
 BASES = "ACGT"
 SITE_COLS = ["sample", "mode", "gene", "chrom", "pos", "ref", "alt", "wgs_phased", "wgs_block", "wgs_alt_hap",
              "hap1_ref", "hap1_alt", "hap2_ref", "hap2_alt", "rna_alt_hap"]
+READ_COLS = ["sample", "gene", "block", "reads_phased_first", "reads_phased_second", "reads_phased_both",
+             "reads_identical", "labels_swapped", "reads_only_first", "reads_only_second"]
 GENE_COLS = ["sample", "mode", "gene", "wgs_het_sites", "wgs_phased_sites", "assessed_sites", "pairs",
              "concordant_pairs", "adjacent_pairs", "adjacent_discordant"]
 
@@ -77,6 +84,10 @@ def check_mode(mode, mapping_path, hets, args):
     mapping = pd.read_csv(mapping_path, sep="\t", dtype=str)
     site_rows, gene_rows = [], []
     for _, m in mapping.iterrows():
+        # genes that couldn't be phased are in the mapping file with empty hap1/hap2 columns: leave them out, so
+        # only phased genes are checked and counted (_10R counts these rows as phased genes)
+        if not all(isinstance(m.get(c), str) and m[c].strip() and os.path.isfile(m[c]) for c in ("hap1_bam", "hap2_bam")):
+            continue
         chrom, span = m["region"].split(":")
         start, end = (int(x) for x in span.split("-"))
         in_gene = hets[(hets["chrom"] == chrom) & (hets["pos"] > start) & (hets["pos"] <= end)]
@@ -113,6 +124,52 @@ def check_mode(mode, mapping_path, hets, args):
     return site_rows, gene_rows
 
 
+def hap_reads(mapping_path):
+    """{gene: {read name: (hap 1/2, phase block of the read or None)}} from a run's per-gene haplotype BAMs
+    (primary alignments only); genes without haplotype BAMs are left out"""
+    out = {}
+    for _, m in pd.read_csv(mapping_path, sep="\t", dtype=str).iterrows():
+        if not all(isinstance(m.get(c), str) and m[c].strip() and os.path.isfile(m[c]) for c in ("hap1_bam", "hap2_bam")):
+            continue
+        reads = {}
+        for hap, col in ((1, "hap1_bam"), (2, "hap2_bam")):
+            with pysam.AlignmentFile(m[col]) as b:
+                for r in b.fetch(until_eof=True):
+                    if r.is_secondary or r.is_supplementary or r.is_unmapped:
+                        continue
+                    reads[r.query_name] = (hap, r.get_tag("PS") if r.has_tag("PS") else None)
+        out[m["gene"]] = reads
+    return out
+
+
+def compare_reads(sample, first_map, second_map):
+    """per gene and phase block of the first run: reads phased by each run and by both, and how many of those
+    land on the same haplotype once the labels are paired up"""
+    a_all, b_all = hap_reads(first_map), hap_reads(second_map)
+    rows = []
+    for gene in sorted(set(a_all) | set(b_all)):
+        a, b = a_all.get(gene, {}), b_all.get(gene, {})
+        blocks = {}
+        for name, (hap, ps) in a.items():
+            blocks.setdefault(ps, []).append(name)
+        only_second = sum(1 for n_ in b if n_ not in a)
+        for k, (ps, names) in enumerate(sorted(blocks.items(), key=lambda kv: str(kv[0]))):
+            both = [n_ for n_ in names if n_ in b]
+            same = sum(1 for n_ in both if a[n_][0] == b[n_][0])
+            swapped = len(both) - same > same
+            rows.append(dict(sample=sample, gene=gene, block="" if ps is None else ps,
+                             reads_phased_first=len(names), reads_phased_second=sum(1 for n_ in names if n_ in b)
+                             + (only_second if k == 0 else 0),
+                             reads_phased_both=len(both), reads_identical=max(same, len(both) - same),
+                             labels_swapped=swapped, reads_only_first=len(names) - len(both),
+                             reads_only_second=only_second if k == 0 else 0))
+        if not blocks and b:  # gene phased by the second run only
+            rows.append(dict(sample=sample, gene=gene, block="", reads_phased_first=0, reads_phased_second=len(b),
+                             reads_phased_both=0, reads_identical=0, labels_swapped=False, reads_only_first=0,
+                             reads_only_second=len(b)))
+    return pd.DataFrame(rows, columns=READ_COLS)
+
+
 def main():
     print("\n\n\n******************************************************************************************")
     print("Checking read phasing against WGS...")
@@ -143,6 +200,16 @@ def main():
               f"haplotype, {n_pairs} pairs, {rate:.3f} concordant")
 
     os.makedirs(os.path.dirname(os.path.abspath(args.outprefix)), exist_ok=True)
+    # read-by-read: first --mode run against the second (RNA-only vs WGS-aided)
+    if len(args.mode) >= 2:
+        (m1, _, p1), (m2, _, p2) = (x.partition("=") for x in args.mode[:2])
+        rd = compare_reads(args.sample, p1, p2)
+        rd.to_csv(f"{args.outprefix}_reads.tsv", sep="\t", index=False)
+        both, same = int(rd["reads_phased_both"].sum()), int(rd["reads_identical"].sum())
+        print(f"reads: {int(rd['reads_phased_first'].sum())} phased by {m1}, {int(rd['reads_phased_second'].sum())} "
+              f"by {m2}, {both} by both; {same} ({same / both if both else float('nan'):.1%}) on the same haplotype")
+    else:
+        pd.DataFrame(columns=READ_COLS).to_csv(f"{args.outprefix}_reads.tsv", sep="\t", index=False)
     pd.DataFrame(all_sites, columns=SITE_COLS).to_csv(f"{args.outprefix}_sites.tsv", sep="\t", index=False)
     pd.DataFrame(all_genes, columns=GENE_COLS).to_csv(f"{args.outprefix}_genes.tsv", sep="\t", index=False)
     print(f"\nWrote {args.outprefix}_sites.tsv and {args.outprefix}_genes.tsv\nDone.")

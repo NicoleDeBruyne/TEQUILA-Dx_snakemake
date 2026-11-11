@@ -12,17 +12,13 @@ def _num(df, col):
 
 
 # two flavours: isoform outliers (usage shift + padj/z) and landscape outliers (TVD)
-def call_outliers(iso, land, method, padj=0.05, z=3.5, delta=0.1, tvd=0.1):
+def call_outliers(iso, land, padj=0.05, delta=0.1, tvd=0.1):
+    """isoform outliers: padj and |delta_usage|; isoform-mix outliers: padj and TVD to the nearest other sample"""
     big_shift = _num(iso, "delta_usage").abs() >= delta
+    # isoform mix: TVD to the nearest other sample (column "nearest_tvd")
     big_tvd = _num(land, "nearest_tvd") >= tvd
-    if method == "beta_binomial":
-        iso_out = iso[big_shift & (_num(iso, "padj") <= padj)].sort_values(["sample", "padj", "gene"])
-        land_out = land[big_tvd & (_num(land, "padj") <= padj)].sort_values(["sample", "padj", "gene"])
-    else:
-        iso_out = iso[big_shift & (_num(iso, "modz").abs() >= z)]
-        iso_out = iso_out.assign(_k=-_num(iso_out, "modz").abs()).sort_values(["sample", "_k", "gene"]).drop(columns="_k")
-        land_out = land[big_tvd & (_num(land, "modz") >= z)]
-        land_out = land_out.assign(_k=-_num(land_out, "modz")).sort_values(["sample", "_k", "gene"]).drop(columns="_k")
+    iso_out = iso[big_shift & (_num(iso, "padj") <= padj)].sort_values(["sample", "padj", "gene"])
+    land_out = land[big_tvd & (_num(land, "padj") <= padj)].sort_values(["sample", "padj", "gene"])
     return iso_out, land_out
 
 
