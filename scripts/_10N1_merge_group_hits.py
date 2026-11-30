@@ -201,10 +201,10 @@ def build_phased_junction_df(df, prefix, delta_cols=('delta_PSI',)):
 
                     if g['jxn_coverage'].astype(str).nunique() > 1:
                         print(f"WARNING: jxn_coverage disagrees across GTEx tissues for "
-                              f"{gene} {junction} ({dict(zip(tissues, g['jxn_coverage']))}) -- using the first value.")
+                              f"{gene} {junction} ({dict(zip(tissues, g['jxn_coverage']))}) using the first value")
                     if g['annotation'].astype(str).nunique() > 1:
                         print(f"WARNING: annotation disagrees across GTEx tissues for "
-                              f"{gene} {junction} ({dict(zip(tissues, g['annotation']))}) -- using the first value.")
+                              f"{gene} {junction} ({dict(zip(tissues, g['annotation']))}), using the first value")
                     row = {
                         'gene': gene,
                         'junction': junction,
@@ -571,82 +571,45 @@ def build_hit_table(variant_df, ase_df, junction_df, cohort_junction_df, sample_
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Build every sample's ranked candidate-hits table for a group, directly from the "
-                    "group's already-merged variant/ASE/junction tables, and write one concatenated "
-                    "all_hits.tsv -- replaces split_group_hits_by_sample.py + per-sample merge_hits.py + "
-                    "the old awk concat.")
-    parser.add_argument("--outfile", required=True, help="Path to write the group-level all_hits.tsv to.")
+        description="build the ranked hits table for every sample in a group and write all_hits.tsv")
+    parser.add_argument("--outfile", required=True, help="group all_hits.tsv")
     parser.add_argument("--variant-tsv", required=True,
-        help="Group-level merged variant hits (output of _10K_merge_group_variants.py).")
+        help="merged variant hits from 10K")
     parser.add_argument("--ase-tsv", required=True,
-        help="Group-level merged ASE hits (output of _10L_merge_group_ase.py).")
+        help="merged ASE hits from 10L")
     parser.add_argument("--tissues", nargs="*", default=[],
-        help="Tissues present in this group (same order as --junction-files).")
+        help="tissues in this group, same order as --junction-files")
     parser.add_argument("--junction-files", nargs="*", default=[],
-        help="Per-tissue merged junction hit files (output of _10M_merge_group_junctions.py, "
-             "one per --tissues entry). Concatenated across tissues before filtering by sample.")
+        help="merged junction hits from 10M, one per tissue")
     parser.add_argument("--cohort-junction-tsv", required=False, default=None,
-        help="Group-level cohort-comparison junction outliers (rules/7_cohort_junction_analysis.smk's "
-             "*_outliers_filtered.tsv). Raw column names differ from --junction-files (and vary by "
-             "whether this group used the beta_binomial or modified_zscore method) -- normalized to "
-             "merge_hits.load_cohort_junction_df's schema here. If omitted/missing, every sample's "
-             "cohort_* columns are filled with '.' (merge_hits.build_hit_table's existing fallback).")
+        help="cohort junction outliers (*_outliers_filtered.tsv). cohort_* columns are '.' without it")
     parser.add_argument("--drop-cohort-events", nargs="*", default=[],
-        help="Cohort event labels to remove before merging (e.g. 5ss_IR 3ss_IR). A junction left with no event "
-             "is dropped, so those calls add no evidence and play no part in tiering.")
-    parser.add_argument("--samples", nargs="+", required=True, help="Every sample name in this group.")
+        help="cohort events to ignore, e.g. 5ss_IR 3ss_IR")
+    parser.add_argument("--samples", nargs="+", required=True, help="all samples in the group")
     parser.add_argument("--omim", required=False, default=None,
-        help="Path to OMIM data. If omitted, phenotypes/inheritance_patterns/haploinsufficient are filled with '.'/False.")
+        help="OMIM data, optional")
     parser.add_argument("--gene-expression-matrix", required=False, default=None,
-        help="Group-level targeted-panel CPTM matrix (rule _10H's <outprefix>_matrix.tsv, from "
-             "_10_merge_gene_expression_by_assignment.py) -- one row per gene, one column per sample in this "
-             "(bed_id, sample_type) group. If omitted/missing, relative_gene_expression/n_cohort "
-             "are filled with '.' (merge_hits.build_hit_table's existing fallback convention for "
-             "optional inputs).")
+        help="panel CPTM matrix from 10H, optional")
     parser.add_argument("--gene-expression-matrix-motr", required=False, default=None,
-        help="Group-level targeted-panel MOTR matrix (rule _10H's <outprefix>_matrix_motr.tsv, "
-             "from _10_merge_gene_expression_by_assignment.py's compute_size_factors() -- DESeq2-style "
-             "median-of-ratios normalization restricted to BED-panel genes). Same shape as "
-             "--gene-expression-matrix. If omitted/missing, relative_gene_expression_motr/"
-             "cohort_relative_gene_expression_motr are filled with '.'.")
+        help="panel MOTR (median of ratios) matrix from 10H, optional")
     parser.add_argument("--debug-sample", required=False, default=None,
-        help="If set, print diagnostic detail (to stderr) for this one sample: the gene list surviving "
-             "the per-sample variant_df slice, and the gene list in build_hit_table's output -- useful "
-             "for tracking down a gene that unexpectedly disappears for one specific sample. No effect "
-             "on output files. Off by default.")
+        help="print debug info to stderr for this sample")
     parser.add_argument("--debug-gene", required=False, default=None,
-        help="Used together with --debug-sample: also print the matching variant_df row(s) for this "
-             "gene (if any) within that sample's slice, and whether the gene made it into "
-             "build_hit_table's output. Ignored if --debug-sample isn't also set.")
+        help="with --debug-sample, also print what happens to this gene")
     parser.add_argument("--bed", required=False, default=None,
-        help="Panel BED (gene symbol in column 4). Every gene in it gets a row for every sample, "
-             "with hit=FALSE and '.' in the hit columns when the gene has no hit in that sample. "
-             "If omitted, only genes with hits are written (hit=TRUE for all rows).")
+        help="panel BED. if given, every gene gets a row for every sample (hit=FALSE if nothing)")
     parser.add_argument("--gtf", required=False, default=None,
-        help="Reference annotation GTF, used to get each gene's canonical (Ensembl_canonical) "
-             "junctions for n_canonical_jxns / n_canonical_jxns_tested.")
+        help="GTF, for counting canonical junctions")
     parser.add_argument("--avg-coverage-files", nargs="*", default=[],
-        help="Each sample's {sample}_avg_coverage.tsv (rule _6D), in the same order as --samples. "
-             "Its average_coverage / breadth_coverage columns become the hit table's "
-             "average_canonical_coverage / breadth_canonical_coverage.")
+        help="{sample}_avg_coverage.tsv from 6D, same order as --samples")
     parser.add_argument("--gtex-all-junction-files", nargs="*", default=[],
-        help="Every sample's per-tissue GTEx {sample}_gtex_{tissue}_all_junctions.tsv (rule _5C). "
-             "A canonical junction counts as tested in GTEx if its bulk row has a numeric padj.")
+        help="GTEx all_junctions files from 5C, to see which canonical junctions got tested")
     parser.add_argument("--cohort-results-dir", required=False, default=None,
-        help="This group's cohort scoring results directory ({group}_results_{method}/ from rule "
-             "_8B), holding one {gene}.tsv per gene. A canonical junction counts as tested in the "
-             "cohort if its bulk row has a numeric junction_PSI_approx test value.")
+        help="cohort results dir from 8B, to see which canonical junctions got tested")
     parser.add_argument("--amelie-files", nargs="*", default=[],
-        help="Per-sample {sample}_amelie.tsv files from rule _6E (samples with HPO terms). Adds AMELIE_rank, "
-             "AMELIE_score, AMELIE_pmids and AMELIE_n_genes for every panel gene; '.' for samples without HPO "
-             "terms, and AMELIE_rank 'error' where the AMELIE query failed.")
+        help="AMELIE files from 6E (only samples with HPO terms)")
     parser.add_argument("--isoform-outlier-files", nargs="*", default=[],
-        help="This group's transcript usage outlier files from rule _9G (individual isoform outliers and "
-             "isoform mix outliers). Every sample/gene in either file is a hit and counts as RNA dysregulation, "
-             "with the same weight as a weak outlier splicing event when tiering; isoform_outlier is TRUE for "
-             "those genes and FALSE otherwise. Calls from samples that failed 9F's isoform sample QC (qc column "
-             "'fail') are not used for tiering and are marked isoform_outlier 'fail'; isoform_qc gives each "
-             "sample's QC result. Without these files both columns are '.'.")
+        help="isoform outlier files from 9G. counts like a weak splicing outlier, skipped for samples that failed QC")
     args = parser.parse_args()
     if len(args.tissues) != len(args.junction_files):
         parser.error("--tissues and --junction-files must have the same number of entries")

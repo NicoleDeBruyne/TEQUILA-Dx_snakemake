@@ -1,5 +1,5 @@
-# 10M - merge GTEx junction outliers across the group, turn them into splice events, and write tables that get
-# filtered a bit more at each stage (direction, event type, annotation, cohort, recurrence)
+# 10M - merge GTEx junction outliers across the group, turn them into splice events, and filter them step by step
+# (direction, event type, annotation, cohort, recurrence)
 
 import argparse
 import pandas as pd
@@ -57,8 +57,8 @@ def _sign(d):
     return 1 if d > 0 else (-1 if d < 0 else 0)
 
 
-# group outlier junctions into events per sample/haplotype/gene.
-# opposite-direction junctions sharing a splice site -> alt 5'/3' SS, skip/inclusion triplets -> exon skipping/inclusion
+# group outlier junctions into events per sample/haplotype/gene. opposite-direction junctions sharing a splice
+# site -> alt 5'/3' SS, skip/inclusion triplets -> exon skipping/inclusion
 def define_events(df, strand_map, canonical_by_gene):
     events = defaultdict(set)
     parent = {}

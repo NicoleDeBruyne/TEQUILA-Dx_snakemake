@@ -13,15 +13,13 @@ from common import compute_rescaled_psi_column
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Fit beta distributions for one sample's splice junctions that are entirely "
-                    "absent from a GTEx tissue's raw junction count matrix.")
+        description="beta fits for a sample's junctions that aren't in the GTEx matrix")
     parser.add_argument('--jxn-info-file', required=True,
-        help="Path to this sample's own splice junction counts TSV (rule _5A's output).")
+        help="junction counts from 5A")
     parser.add_argument('--gtexfile', required=True,
-        help="Path to the raw per-GTEx-sample splice junction count matrix for this tissue.")
+        help="GTEx junction count matrix for this tissue")
     parser.add_argument('--gtex-beta-fits', required=True,
-        help="Path to _5B1_fit_gtex_beta_distributions.py's (_5B1) output for this tissue -- used only "
-             "to determine which junctions are already covered there.")
+        help="5B1 output for this tissue, so we skip junctions it already fit")
     parser.add_argument('--outfile', required=True, type=str)
     parser.add_argument('--gtex-coverage-threshold', type=int, default=20)
     parser.add_argument('--PSI-rescale-factor', type=float, default=1e-3)
@@ -58,9 +56,7 @@ def fit_beta_dist(x, tol, n_threshold):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Fitting beta distributions for this sample's novel (not-in-GTEx-matrix) junctions...")
-    print("******************************************************************************************\n")
+    print("5B2: fitting novel junctions")
 
     args = parse_args()
 
@@ -85,13 +81,11 @@ def main():
     novel_junctions = sorted(sample_junctions - known_junctions)
 
     if not novel_junctions:
-        print("\nNo novel junctions (all of this sample's junctions are already in the GTEx "
-              "reference matrix) -- writing an empty output.")
+        print("\nno novel junctions, writing an empty file")
         pd.DataFrame(columns=empty_cols).to_csv(args.outfile, sep='\t', index_label='junction')
         return
 
-    print(f"\nFound {len(novel_junctions)} junction(s) in this sample absent from the GTEx "
-          f"reference matrix -- fitting these against GTEx splice-site coverage.")
+    print(f"\n{len(novel_junctions)} junctions not in the GTEx matrix")
 
     print(f"\nReading GTEx file {args.gtexfile}...")
     gtex_df = pd.read_csv(args.gtexfile, sep='\t', index_col=0)

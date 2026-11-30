@@ -1,4 +1,4 @@
-# 10O2 - UpSet-style plot of hit genes per sample for every combination of evidence types, plus tier counts
+# 10O2 - UpSet-style plot of hit genes per evidence combination, plus tier counts
 
 import argparse
 import itertools
@@ -44,8 +44,7 @@ def parse_args():
     parser.add_argument("--sample-types", nargs="+", required=True,
         help="Each --samples entry's sample_type, same order/length as --samples.")
     parser.add_argument("--colors", nargs="*", default=[],
-        help="Each --samples entry's colour (its sample type's), same order as --samples. Without it, "
-             "sample types get colours in the palette's select order.")
+        help="color per sample (same order as --samples), otherwise palette order")
     parser.add_argument("--outdir", required=True, help="Output directory.")
     parser.add_argument("--title", default="Candidate Gene Hit Categories by Sample", help="Plot title.")
     args = parser.parse_args()
@@ -107,7 +106,7 @@ def _figure_width(keys, group_width):
 
 def _plot_tier_density(df, args, sample_type_by_sample, sample_types_unique, st_total_counts, color_map):
     if 'tier' not in df.columns:
-        print("WARNING: no 'tier' column found in the input -- skipping tier gene-count plot.")
+        print("WARNING: no 'tier' column, skipping the tier plot")
         return
 
     TIERS = [1, 2, 3, 4, 5, 6]
@@ -181,7 +180,7 @@ def main():
     counts = counts.reindex(index=args.samples, fill_value=0)
 
     if counts.shape[1] == 0:
-        print("WARNING: no non-empty category combinations found in the input -- nothing to plot.")
+        print("WARNING: no category combinations, nothing to plot")
         pd.DataFrame(columns=['sample', 'sample_type', 'combo', 'gene_count']).to_csv(
             f"{args.outdir}/hits_upset_counts.tsv", sep='\t', index=False)
         fig, ax = plt.subplots(figsize=(6, 4))

@@ -1,4 +1,4 @@
-# 6C - full-length ratio per gene: on average, how much of the canonical transcript's exons each read covers
+# 6C - full-length ratio per gene: how much of the canonical transcript the average read covers
 
 import argparse
 import os
@@ -11,14 +11,12 @@ from gtf_utils import ref_blocks, load_canonical_transcripts, load_gene_list
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Compute one sample's per-gene full-length transcript coverage ratio (FLR) from its own BAM")
+        description="per-gene full-length ratio for one sample")
     parser.add_argument("--sample", required=True)
     parser.add_argument("--bam", required=True)
     parser.add_argument("--bed", required=True,
-        help="BED file for this sample's panel. One row per gene (chrom, start, end, gene, ...); "
-             "column 4 is the gene symbol. Only used to get the gene list -- the actual region "
-             "fetched per gene is its canonical transcript's own span from --gtf.")
-    parser.add_argument("--gtf", required=True, help="Path to the reference annotation GTF (plain or .gz).")
+        help="panel BED, only used for the gene list (gene in column 4)")
+    parser.add_argument("--gtf", required=True, help="reference GTF")
     parser.add_argument("--outfile", required=True)
     return parser.parse_args()
 

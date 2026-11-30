@@ -107,7 +107,7 @@ rule _2A_compile_variants:
             --gnomad-vcf-fallback {params.gnomad_vcf_fallback} \\
             --clinvar-vcf {params.clinvar_vcf} \\
             --clinvar-vcf-fallback {params.clinvar_vcf_fallback} \\
-            --ANNOVAR "{params.annovar_dir}" \\
+            --ANNOVAR-dir "{params.annovar_dir}" \\
             --CADD-script "{params.cadd_script}" \\
             --CADD-data-dir "{params.cadd_data_dir}" \\
             --CADD-local-prescored-snv "{params.cadd_local_prescored_snv}" \\

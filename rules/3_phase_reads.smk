@@ -62,9 +62,8 @@ rule _3A_phase_reads:
         """
 
 
-# 3B/3C only run for samples with a WGS VCF. 3A stays the primary (WGS-aided) phasing that everything
-# downstream reads; 3B redoes the phasing from the RNA calls alone so we can check it against WGS.
-# Kept in a sibling folder on purpose: 3A wipes every subfolder of phased_reads/ when it runs.
+# 3B/3C only run for WGS samples. 3B phases from the RNA calls alone so we can check it against WGS,
+# everything downstream still uses 3A. it's in its own folder since 3A clears out phased_reads/
 def _rna_phase_vcfs(wc):
     od, s = str(wc.outdir), str(wc.sample)
     return {
@@ -120,8 +119,8 @@ rule _3B_phase_reads_wgs_blinded:
         """
 
 
-# truth is the 1E panel VCF (plain WGS phase), not 1F, which already has the NanoTS blocks merged in.
-# the WGS-aided run is checked too, mostly as a sanity check
+# compare against the 1E VCF (plain WGS phase), not 1F which already has the NanoTS blocks merged in.
+# the WGS-aided run gets checked too as a sanity check
 rule _3C_check_phasing_vs_wgs:
     input:
         wgs_vcf = "{outdir}/variant_calling/wgs/{sample}_wgs_panel.vcf.gz",

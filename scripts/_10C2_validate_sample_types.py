@@ -1,4 +1,4 @@
-# 10C2 - check each sample really is the tissue it's labelled as, by comparing its junction PSI to reference
+# 10C2 - check each sample really is the tissue it's labeled as, by comparing its junction PSI to reference
 # tissues (PCA + mean |delta-PSI| over the junctions that separate tissues best)
 
 import argparse
@@ -145,7 +145,7 @@ def deduplicate_columns(df: pd.DataFrame) -> pd.DataFrame:
             seen[col] = 0
             new_cols.append(col)
     for dup in sorted(duplicates):
-        print(f"  [WARNING] Duplicate sample name '{dup}' — suffixes appended (.1, .2, …)")
+        print(f"  [WARNING] duplicate sample name '{dup}', adding .1, .2, ...")
     df.columns = new_cols
     return df
 
@@ -257,7 +257,7 @@ def load_ref_matrix(path: str, name: str,
     del counts
     gc.collect()
 
-    print(f"  {len(psi):,} junctions with coverage ≥{min_coverage} in ≥{min_ref_samples} samples")
+    print(f"  {len(psi):,} junctions with coverage >= {min_coverage} in >= {min_ref_samples} samples")
 
     psi = filter_to_bed(psi, bed_dict)
     print(f"  {len(psi):,} junctions located within BED regions")
@@ -281,7 +281,7 @@ def load_query_matrix(path: str, name: str,
             suffix = col_seen_local.get(col, 0) + 1
             col_seen_local[col] = suffix
             new_col = f"{col}.{suffix}"
-            print(f"  [WARNING] Duplicate sample name '{col}' — renamed to '{new_col}'")
+            print(f"  [WARNING] duplicate sample name '{col}', renamed to '{new_col}'")
             new_cols.append(new_col)
         else:
             col_seen_local[col] = 0
@@ -295,7 +295,7 @@ def load_query_matrix(path: str, name: str,
     del counts
     gc.collect()
 
-    print(f"  {len(psi):,} junctions with coverage ≥{min_coverage} in ≥1 sample")
+    print(f"  {len(psi):,} junctions with coverage >= {min_coverage} in >= 1 sample")
 
     psi = filter_to_bed(psi, bed_dict)
     print(f"  {len(psi):,} junctions located within BED regions")
@@ -355,7 +355,7 @@ def select_variable_junctions(avg_psi_per_tissue: pd.DataFrame,
         ax.scatter([n_select], [vals[n_select - 1]], color="#c23637", s=50, zorder=4)
         ax.set_xlabel("Junctions ranked by variance", fontsize=9)
         ax.set_ylabel("Cross-tissue PSI variance", fontsize=9)
-        ax.set_title("Ranked variance — elbow detection", fontsize=10)
+        ax.set_title("Ranked variance (elbow)", fontsize=10)
         ax.legend(fontsize=8)
         ax.tick_params(labelsize=8)
         fig.tight_layout()

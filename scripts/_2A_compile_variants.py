@@ -1,5 +1,5 @@
-# 2A - pull one sample's variant calls together (caller VCFs or the WGS VCF) in the panel, then annotate:
-# gnomAD AF, ClinVar, panel gene, ANNOVAR, CADD, SpliceAI
+# 2A - combine one sample's variant calls in the panel and annotate them
+# (gnomAD AF, ClinVar, gene, ANNOVAR, CADD, SpliceAI)
 
 import argparse
 import traceback
@@ -18,147 +18,59 @@ from math import ceil
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Compile variants from multiple VCF files and add annotations "
-                    "(gnomAD, ClinVar, Annovar, CADD, SpliceAI) into a single .tsv file "
-                    "({outprefix}_compiled_variants.tsv). "
-                    "Note that contigs in all VCF and BED files should be formatted as "
-                    "'chr1', 'chr2', ..., 'chrX', 'chrY', 'chrM'. "
-                    "Also note that insertions should be formatted as A>ATC (rather than ->TC), "
-                    "deletions as AAAGT>A (rather than AAGT>-), and SNVs as A>T for compatibility "
-                    "with CLINVAR and gnomAD VCF files.")
-    parser.add_argument("--vcf-files", required=True, nargs="+", help="Paths to VCF files")
-    parser.add_argument('--vcf-file-names', nargs="+",
-        help="Names of VCF files. If not provided, the file name will be used.")
-    parser.add_argument("--outprefix", required=True,
-        help="Output prefix (including path, not including file extension)")
-    parser.add_argument("--sample-name", required=True,
-        help="Sample identifier, stamped into a 'sample' column in the output tsv(s) "
-             "so downstream cross-sample merging doesn't need to add it separately.")
-    parser.add_argument("--bed",
-        help="Path to BED file. If provided, only variants in the BED file will be compiled.")
+        description="Combine the caller VCFs into one TSV ({outprefix}_compiled_variants.tsv) and annotate with "
+                    "gnomAD, ClinVar, ANNOVAR, CADD and SpliceAI. Contigs should be named chr1..chrX/Y/M and "
+                    "indels written as A>ATC / AAAGT>A to match ClinVar and gnomAD.")
+    parser.add_argument("--vcf-files", required=True, nargs="+", help="caller VCFs")
+    parser.add_argument('--vcf-file-names', nargs="+", help="names for the VCFs (default: file names)")
+    parser.add_argument("--outprefix", required=True, help="output prefix, with path")
+    parser.add_argument("--sample-name", required=True, help="goes into the sample column of the output")
+    parser.add_argument("--bed", help="only keep variants in these regions")
     parser.add_argument("--bed-padding", type=int, default=0,
-        help="Bases added to each side of every BED region when selecting variants. Variants in the "
-             "padding are assigned to the nearest BED gene.")
-    parser.add_argument("--VAF-from-AD", action="store_true",
-        help="When a record has no VAF/AF (or DP) value, compute it from the AD field.")
-    parser.add_argument("--genome",
-        help="Path to FASTA file for the reference genome. Required if --ANNOVAR or --SpliceAI is used.")
+        help="pad each BED region by this many bases; variants in the padding go to the nearest gene")
+    parser.add_argument("--VAF-from-AD", action="store_true", help="compute VAF from AD when a record has none")
+    parser.add_argument("--genome", help="reference FASTA, needed for ANNOVAR and live SpliceAI")
     parser.add_argument("--gtf",
-        help="Path to GTF file to build SpliceAI's gene annotation from"
-             "If --include-SpliceAI-scores is used and no GTF is provided, falls "
-             "back to SpliceAI's own bundled annotation, selected via --SpliceAI-annotation.")
-    parser.add_argument("--gnomad-vcf",
-        help="Path to gnomAD VCF file(s). If provided, maximum gnomAD allele frequencies will be "
-             "included in the final output. If multiple VCF files are provided, they should be "
-             "provided as a comma-separated list (e.g. --gnomad-vcf 'gnomad.vcf.gz,gnomad2.vcf.gz').")
+        help="GTF for SpliceAI's annotation (otherwise SpliceAI's own, see --SpliceAI-annotation)")
+    parser.add_argument("--gnomad-vcf", help="gnomAD VCF(s), comma-separated")
     parser.add_argument("--gnomad-vcf-fallback",
-        help="Comma-separated gnomAD VCF file(s)/URL(s) to retry against if --gnomad-vcf fails "
-             "for any reason at runtime. Typically the canonical public gnomAD URLs, so a broken/missing local "
-             "install doesn't halt the pipeline. If omitted, or identical to --gnomad-vcf, no second attempt is made.")
-    parser.add_argument("--clinvar-vcf",
-        help="Path to ClinVar VCF file. If provided, CLNSIG annotations will be included in the final output.")
-    parser.add_argument("--clinvar-vcf-fallback",
-        help="ClinVar VCF file/URL to retry against if --clinvar-vcf fails for any reason at "
-             "runtime (see --gnomad-vcf-fallback). If omitted, or identical to --clinvar-vcf, "
-             "no second attempt is made.")
-    parser.add_argument("--ANNOVAR-dir",
-        help="Path to Annovar directory. If provided, Annovar gene annotations "
-             "(Func, Gene, GeneDetail, ExonicFunc, AAChange) will be included in the final output.")
+        help="gnomAD VCF(s)/URL(s) to try if --gnomad-vcf fails, usually the public URLs")
+    parser.add_argument("--clinvar-vcf", help="ClinVar VCF")
+    parser.add_argument("--clinvar-vcf-fallback", help="ClinVar VCF/URL to try if --clinvar-vcf fails")
+    parser.add_argument("--ANNOVAR-dir", help="ANNOVAR folder (adds Func, Gene, GeneDetail, ExonicFunc, AAChange)")
     parser.add_argument("--CADD-script",
-        help="Path to an executable that runs CADD-scripts' CADD.sh in conda-only mode "
-             "(CADD.sh -m -- see setup_resources.sh's CADD-scripts install section) rather than "
-             "a Singularity container. Normally CADD_wrapper.sh (generated by setup_resources.sh "
-             "alongside CADD.sh, at resources/CADD-scripts-1.7.1/CADD_wrapper.sh) rather than "
-             "CADD.sh itself -- the wrapper takes care of environment-specific setup (e.g. "
-             "making a suitable `snakemake` available on PATH for CADD.sh's own internal "
-             "`snakemake --sdm conda ...` call, without leaking unrelated tooling that could "
-             "confuse CADD.sh's own per-rule conda environments) so this script doesn't need to "
-             "know anything about it. If provided (non-empty), a local CADD run is attempted "
-             "first. If omitted/empty, or if the local run fails at runtime, falls back to "
-             "--CADD-local-prescored-snv/--CADD-local-prescored-indel, then to "
-             "--CADD-prescored-url (see below).")
-    parser.add_argument("--CADD-data-dir",
-        help="Path to CADD-scripts' downloaded annotation/prescored data directory "
-             "(resources/CADD-scripts-1.7.1/data). Expected to live alongside --CADD-script "
-             "as CADD-scripts' own <install_dir>/data (CADD.sh finds it relative to itself), "
-             "so this is only used to sanity-check the install before running. Required if "
-             "--CADD-script is given.")
+        help="CADD_wrapper.sh from setup.sh (runs CADD.sh -m). If missing or it fails, falls back to the local "
+             "prescored files, then --CADD-prescored-url")
+    parser.add_argument("--CADD-data-dir", help="CADD's data folder, only used to check the install")
     parser.add_argument("--CADD-local-prescored-snv",
-        help="Path to CADD-scripts' downloaded local pre-scored whole-genome SNV file "
-             "(resources/CADD-scripts-1.7.1/data/prescored/GRCh38_v1.7/no_anno/"
-             "whole_genome_SNVs.tsv.gz, bgzip+tabix-indexed), queried locally and restricted "
-             "to the variant positions being compiled -- covers SNVs only (not InDels). Used "
-             "as the CADD source whenever --CADD-script isn't provided, or if a local CADD run "
-             "is attempted but fails at runtime. Falls back to --CADD-prescored-url if this "
-             "isn't provided, or if this lookup fails at runtime.")
+        help="local prescored CADD SNV file (whole_genome_SNVs.tsv.gz), used when there's no CADD run")
     parser.add_argument("--CADD-local-prescored-indel",
-        help="Path to CADD-scripts' downloaded local pre-scored gnomAD InDel file "
-             "(resources/CADD-scripts-1.7.1/data/prescored/GRCh38_v1.7/no_anno/"
-             "gnomad.genomes.r4.0.indel.tsv.gz, bgzip+tabix-indexed), queried locally, "
-             "alongside --CADD-local-prescored-snv, whenever that stage runs -- see above. "
-             "InDels get a CADD_PHRED of '.' if this isn't provided, since "
-             "--CADD-prescored-url has no InDel coverage to fall back to either.")
+        help="local prescored CADD gnomAD indel file. without it indels get '.'")
     parser.add_argument("--CADD-prescored-url",
-        help="URL to CADD's public pre-scored whole-genome SNV file (bgzip+tabix-indexed), "
-             "queried remotely and restricted to the variant positions being compiled -- "
-             "covers SNVs only (not InDels). Used as the last-resort CADD source: whenever "
-             "--CADD-script isn't provided and neither --CADD-local-prescored-snv nor "
-             "--CADD-local-prescored-indel is provided either, or if a local CADD run and/or "
-             "the local pre-scored lookup are attempted but fail at runtime. Any InDel gets a "
-             "CADD_PHRED of '.' whenever this ends up being the source actually used, since "
-             "there's no remote InDel lookup.")
+        help="CADD's public prescored SNV file, last resort. SNVs only, indels get '.'")
     parser.add_argument("--include-CADD-annotations", action='store_true',
-        help="Include CADD annotations in the final output. Note: there are >100 columns of CADD annotations, so use caution.")
+        help="add all the CADD annotation columns (there are 100+)")
     parser.add_argument("--CADD-gnomadAF-threshold", type=float, default=1,
-        help="Allele frequency threshold for CADD analysis (only run CADD on variants with max "
-             "gnomad AF below this threshold, or unknown/'.').")
+        help="only score variants with max gnomAD AF below this (or unknown)")
     parser.add_argument("--CADD-CLNSIG-filter", nargs="+",
-        help="CLNSIG values to exclude from CADD analysis (ex: Benign, Likely_benign, Benign/Likely_benign).")
+        help="don't score variants with these CLNSIG values (e.g. Benign Likely_benign)")
     parser.add_argument("--SpliceAI-gnomadAF-threshold", type=float, default=1,
-        help="Allele frequency threshold for SpliceAI analysis (only run SpliceAI on variants "
-             "with max gnomad AF below this threshold, or unknown/'.'). Independent of "
-             "--CADD-gnomadAF-threshold -- set both to the same value to keep CADD and SpliceAI "
-             "scoring the same variant subset, or different values to filter each independently.")
+        help="only score variants with max gnomAD AF below this (or unknown), separate from CADD's")
     parser.add_argument("--SpliceAI-CLNSIG-filter", nargs="+",
-        help="CLNSIG values to exclude from SpliceAI analysis (ex: Benign, Likely_benign, "
-             "Benign/Likely_benign). Independent of --CADD-CLNSIG-filter (see above).")
+        help="don't score variants with these CLNSIG values, separate from CADD's")
     parser.add_argument("--include-SpliceAI-scores", action='store_true',
-        help="Include SpliceAI scores in the final output. Runs the actual spliceai tool "
-             "(bioconda/pip package) on the variant set first, if --genome is provided -- "
-             "practical because by this point in the pipeline the variant set is small "
-             "(a targeted panel's worth, post gnomAD/ClinVar/ANNOVAR/CADD), not genome-wide. "
-             "If --genome isn't provided, or the live run fails at runtime, falls back to "
-             "--SpliceAI-prescored-snv-vcf/--SpliceAI-prescored-indel-vcf instead -- see those "
-             "flags.")
+        help="add SpliceAI scores. runs spliceai if --genome is given (the panel's variants are few enough), "
+             "otherwise or if it fails uses the prescored VCFs")
     parser.add_argument("--SpliceAI-annotation", choices=['grch37', 'grch38'], default='grch38',
-        help="SpliceAI annotation version to use if --gtf is not provided (default: grch38). "
-             "If --gtf IS provided, that takes precedence over this. Only used for live "
-             "scoring -- has no effect if a prescored VCF lookup is used instead (see below).")
+        help="SpliceAI's built-in annotation when there's no --gtf (live runs only)")
     parser.add_argument("--SpliceAI-prescored-snv-vcf", default=None,
-        help="Path or URL to a bgzip+tabix-indexed VCF of precomputed SpliceAI SNV scores "
-             "(e.g. Illumina's spliceai_scores.masked.snv.hg38.vcf.gz -- see "
-             "setup_resources.sh). Used as the SpliceAI source whenever --genome isn't "
-             "provided, or if a live spliceai run is attempted but fails at runtime -- SNVs "
-             "are looked up here, InDels are looked up in --SpliceAI-prescored-indel-vcf. If "
-             "one of the two isn't given while the other is, that variant type gets '.' (no "
-             "fallback for just the missing one -- by design, to keep results consistent "
-             "within a run).")
+        help="prescored SpliceAI SNVs (spliceai_scores.masked.snv.hg38.vcf.gz). if only one of the two "
+             "prescored VCFs is given, the other variant type gets '.'")
     parser.add_argument("--SpliceAI-prescored-indel-vcf", default=None,
-        help="Path or URL to a bgzip+tabix-indexed VCF of precomputed SpliceAI InDel scores "
-             "(e.g. Illumina's spliceai_scores.masked.indel.hg38.vcf.gz). See "
-             "--SpliceAI-prescored-snv-vcf for how this and that flag interact.")
+        help="prescored SpliceAI indels (spliceai_scores.masked.indel.hg38.vcf.gz)")
     parser.add_argument("--SpliceAI-force-prescored-lookup", action='store_true',
-        help="Skip the live spliceai run entirely, even if --genome is provided, and go "
-             "straight to the prescored VCF lookup (--SpliceAI-prescored-snv-vcf/"
-             "--SpliceAI-prescored-indel-vcf). Without this flag, live scoring is always "
-             "attempted first if --genome is given, and the prescored VCFs are only used as a "
-             "fallback if that live run fails at runtime -- this flag is for cases where you'd "
-             "rather always skip the (slower, TensorFlow-based) live run outright, e.g. to save "
-             "compute time when the prescored files are known to already cover your variant set. "
-             "Has no effect if neither prescored VCF is provided -- falls through to '.' the "
-             "same as an unconfigured, failed live run would.")
-    parser.add_argument("--threads", type=int, default=1,
-        help="Number of threads to use (for running CADD and SpliceAI).")
+        help="skip live spliceai and only use the prescored VCFs (faster)")
+    parser.add_argument("--threads", type=int, default=1, help="threads for CADD and SpliceAI")
     return parser.parse_args()
 
 
@@ -287,10 +199,9 @@ def _query_vcf_regions(vcf_file, bed_file, format_string, threads, cwd, chunk_si
 
     chunks = [regions[i:i + chunk_size] for i in range(0, len(regions), chunk_size)]
     n_chunks = len(chunks)
-    print(f'  {len(regions)} unique regions against a remote file -- querying in '
-          f'{n_chunks} chunk(s) of {chunk_size} region(s) each, up to {max_workers} at a '
-          f'time, to avoid a known libcurl HTTP/2 bug triggered by too many requests on '
-          f'one persistent connection.')
+    # chunked because too many requests on one connection trips a libcurl HTTP/2 bug
+    print(f'  {len(regions)} regions from a remote file, {n_chunks} chunk(s) of {chunk_size}, '
+          f'{max_workers} at a time')
 
     chunk_view_cmd = ['bcftools', 'view', '--threads', '1']
 
@@ -1063,7 +974,7 @@ def run_SpliceAI(df, outprefix, genome, gtf, SpliceAI_annotation, snv_vcf, indel
 
     used_live = False
     if force_prescored_lookup:
-        print('\n--SpliceAI-force-prescored-lookup set -- skipping live SpliceAI run.')
+        print('\n--SpliceAI-force-prescored-lookup set, skipping live SpliceAI')
     elif genome:
         try:
             df = _run_SpliceAI_live(df, outprefix, genome, gtf, SpliceAI_annotation, mask, threads)
@@ -1072,7 +983,7 @@ def run_SpliceAI(df, outprefix, genome, gtf, SpliceAI_annotation, snv_vcf, indel
             print(f'\nWARNING: local SpliceAI run failed ({e}).')
             traceback.print_exc()
     else:
-        print('\nGenome FASTA file not provided -- skipping live SpliceAI run.')
+        print('\nno genome FASTA, skipping live SpliceAI')
 
     if not used_live:
         if snv_vcf or indel_vcf:
@@ -1087,8 +998,7 @@ def run_SpliceAI(df, outprefix, genome, gtf, SpliceAI_annotation, snv_vcf, indel
                 traceback.print_exc()
                 df['SpliceAI'] = 'fail'
         else:
-            print('  No --SpliceAI-prescored-snv-vcf/--SpliceAI-prescored-indel-vcf '
-                  'configured either -- filling SpliceAI with "fail" for all variants and continuing.\n')
+            print('  no prescored SpliceAI VCFs either, setting SpliceAI to "fail"\n')
             df['SpliceAI'] = 'fail'
 
     os.remove(outprefix + '_compiled_variants.tsv')

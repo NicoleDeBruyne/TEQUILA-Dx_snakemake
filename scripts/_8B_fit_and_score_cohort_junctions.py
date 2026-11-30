@@ -1,13 +1,9 @@
 # 8B - fit each junction metric across the group (beta-binomial or modified z) and score every sample
 # and haplotype against the rest
 #
-# Every fit is leave-one-out, as against GTEx (a sample is never in its own fit): each sample (and its haplotypes)
-# is tested against a fit to all the OTHER samples of the group - beta-binomial, or median/MAD for the modified z -
-# and its delta is measured against the others' 1st-99th percentiles. The fits follow the GTEx ones (5B1/5B2),
-# including the fixed fit alpha = mean/tol, beta = (1-mean)/tol when the samples barely vary; they're in
-# cohort_fits.py, shared with 9F. n_<metric> is the number of samples in that sample's fit (n - 1 when the sample
-# has a value). Two samples sharing the same aberrant junction still sit in each other's fit, which widens it;
-# such recurrent events can miss significance.
+# fits are leave-one-out like the GTEx ones, each sample is tested against the other samples (fits are in
+# cohort_fits.py, shared with 9F). heads up: if two samples share the same aberrant junction they're in each
+# other's fit, so recurrent events can miss significance
 
 from __future__ import annotations
 
@@ -40,22 +36,20 @@ def parse_args() -> argparse.Namespace:
                      "and writes a combined scored TSV for cohort junction analysis (step 8B)."
     )
     p.add_argument("--manifest",                   required=True,
-                   help="gene -> result-file manifest TSV from _8A_cohort_junction_analysis.py.")
+                   help="gene manifest from 8A")
     p.add_argument("--bed",                        required=True)
     p.add_argument("--outprefix",                  required=True)
     p.add_argument("--approx",                     action="store_true")
     p.add_argument("--has-ipa",                    action="store_true",
-                   help="Set if --genome was provided to _8A_cohort_junction_analysis.py "
-                        "(enables testing junction_IPA_ratio as a metric).")
+                   help="8A was given --genome, so also test junction_IPA_ratio")
     p.add_argument("--coverage-threshold",         type=int,   default=20)
     p.add_argument("--phasing-threshold",          type=float, default=0.5,
-                   help="Minimum fraction of bulk coverage that must be phased "
-                        "(hap1+hap2 denom / bulk denom) for haplotype metrics to be scored.")
+                   help="min fraction of the coverage phased to score haplotypes")
     p.add_argument("--PSI-rescale-factor",         type=float, default=1e-3)
     p.add_argument("--n-threshold",                type=int,   default=30)
     p.add_argument("--method",                     required=True,
                    choices=["beta_binomial", "modified_zscore"],
-                   help="Statistical method to use for scoring.")
+                   help="test to use")
     p.add_argument("--no-ss-IR",                   action="store_true")
     p.add_argument("--threads",                    type=int,   default=1)
     p.add_argument("--test-n-genes",               type=int,   default=None)
@@ -431,8 +425,7 @@ def run_gene_stats_pipeline(
                 bulk_combined[~bulk_combined[a_col].isin(not_fittable)]["junction"].nunique()
             )
         n_tests += int(pd.to_numeric(combined[test_col], errors="coerce").notna().sum())
-    print(f"       → fit {n_fit:,} distributions and scored {n_tests:,} rows "
-          f"({time.time()-t0:.2f}s)")
+    print(f"       fit {n_fit:,} distributions, scored {n_tests:,} rows ({time.time()-t0:.2f}s)")
     return combined
 
 
@@ -457,9 +450,7 @@ def _score_one_gene(task):
 
 
 def main() -> None:
-    print("\n" + "*"*80)
-    print("  Cohort Junction Fitting & Scoring")
-    print("*"*80 + "\n")
+    print("8B - cohort junction fitting and scoring\n")
 
     args        = parse_args()
     approx_only = args.approx
@@ -502,8 +493,7 @@ def main() -> None:
     print(f"Worker processes (genes scored in parallel): {args.threads}\n")
 
     if n_genes == 0:
-        print("[WARNING] Manifest has no genes with results -- this group's cohort_junction_analysis "
-              "run either skipped entirely (see that rule's --note output) or every gene failed.")
+        print("[WARNING] no genes with results in the manifest (8A was skipped or every gene failed)")
         results_subdir = _results_dir()
         all_scored_path = os.path.join(results_subdir, "all_scored_results.tsv")
         pd.DataFrame(columns=OUTPUT_COLS).to_csv(all_scored_path, sep="\t", index=False)
@@ -587,8 +577,7 @@ def main() -> None:
     all_results: List[pd.DataFrame] = [r for r in ordered if r is not None and len(r)]
 
     if not all_results:
-        print("[WARNING] No gene produced usable results (every gene errored, or "
-              "produced empty output, during statistical testing).")
+        print("[WARNING] no gene produced results")
         results_subdir = _results_dir()
         all_scored_path = os.path.join(results_subdir, "all_scored_results.tsv")
         pd.DataFrame(columns=OUTPUT_COLS).to_csv(all_scored_path, sep="\t", index=False)
@@ -640,7 +629,7 @@ def main() -> None:
     print(f"       File writes done ({time.time()-t_w:.2f}s)")
 
     all_scored_path = os.path.join(results_subdir, "all_scored_results.tsv")
-    print(f"  Writing combined scored results → {all_scored_path} ...")
+    print(f"  writing {all_scored_path}")
     t_all = time.time()
     final_df.to_csv(all_scored_path, sep="\t", index=False)
     print(f"       Done ({time.time()-t_all:.2f}s, {len(final_df):,} rows)")
@@ -655,7 +644,7 @@ def main() -> None:
     with open(sentinel_path, "w") as fh:
         fh.write(f"done\nmethod={method}\nall_scored={all_scored_path}\n")
 
-    print(f"\nSentinel written → {sentinel_path}")
+    print(f"\nwrote {sentinel_path}")
     print("\nDone.")
 
 

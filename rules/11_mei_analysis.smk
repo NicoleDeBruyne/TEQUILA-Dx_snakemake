@@ -1,16 +1,9 @@
-# step 11 - mobile element insertions (MEIs), separate from the rest of the pipeline (mei_analysis: true to run it).
-# 11A, per sample: every insertion (CIGAR I) and soft clip of at least
-# mei_min_len bases in the panel genes is aligned with minimap2 to the mobile-element consensus library
-# (mei_library, built by setup.sh with scripts/make_mei_library.py); those with >= mei_min_identity identity over
-# >= mei_min_aln bases are MEI reads, grouped into sites by breakpoint, kind and family. 11B, per sample type: sites
-# that other
-# samples of the type also have are flagged (unique = False), and the candidates are the unique sites with enough
-# support (mei_min_reads, mei_min_fraction). Record-keeping columns (priming next to the alignment, far-end poly(A),
-# supplementary alignments) are kept for choosing filters later.
+# step 11 - mobile element insertions, off by default (mei_analysis: true to run it)
+# 11A finds MEI reads per sample, 11B merges each sample group and calls unique candidates
 
 
 def _mei_genes_arg(wc):
-    """mei_genes: only these panel genes ([] = every panel gene)"""
+    # mei_genes: only look at these panel genes ([] = all of them)
     genes = config.get("mei_genes") or []
     if isinstance(genes, str):
         genes = [g for g in re.split(r"[,;\s]+", genes) if g]
@@ -31,17 +24,19 @@ rule _11A_find_mei_reads:
         reads  = "{outdir}/mei_analysis/{sample}_mei_reads.tsv",
         timing = "{outdir}/mei_analysis/{sample}_mei_timing.tsv",
     params:
-        genes_arg = _mei_genes_arg,
-        min_len   = config.get("mei_min_len", 50),
-        min_ident = config.get("mei_min_identity", 0.8),
-        min_aln   = config.get("mei_min_aln", 50),
-        prim_win  = config.get("mei_priming_window", 50),
-        site_min  = config.get("mei_min_site_reads", 3),
-        site_bin  = config.get("mei_site_bin", 10),
-        site_max  = config.get("mei_max_reads_per_site", 200),
-        # the pipeline's conda env has minimap2 (as for phasing); minimap2_exec overrides
-        minimap2  = config.get("minimap2_exec") or (str(config["conda_env"]) + "/bin/minimap2"),
-        script    = workflow.basedir + "/scripts/_11A_find_mei_reads.py",
+        genes_arg   = _mei_genes_arg,
+        min_len     = config.get("mei_min_len", 50),
+        site_min    = config.get("mei_min_site_reads", 3),
+        site_window = config.get("mei_site_window", 5),
+        adapter     = config.get("mei_adapter_seq", "AAGCAGTGGTATCAACGCAGAGTAC"),
+        adapter_k   = config.get("mei_adapter_k", 12),
+        adapter_mm  = config.get("mei_adapter_mismatches", 1),
+        adapter_win = config.get("mei_adapter_window", 50),
+        min_ident   = config.get("mei_min_identity", 0.8),
+        min_aln     = config.get("mei_min_aln", 50),
+        # minimap2 from the pipeline's conda env unless minimap2_exec is set
+        minimap2    = config.get("minimap2_exec") or (str(config["conda_env"]) + "/bin/minimap2"),
+        script      = workflow.basedir + "/scripts/_11A_find_mei_reads.py",
     threads: 8
     resources:
         mem_mb  = lambda wc, attempt: attempt * 16384,
@@ -52,23 +47,25 @@ rule _11A_find_mei_reads:
         """
         mkdir -p $(dirname {output.sites}) $(dirname {log})
         python -u {params.script} \\
-            --sample        {wildcards.sample} \\
-            --bam           {input.bam} \\
-            --bed           {input.bed} \\
+            --sample             {wildcards.sample} \\
+            --bam                {input.bam} \\
+            --bed                {input.bed} \\
             {params.genes_arg} \\
-            --library       {input.library} \\
-            --min-len       {params.min_len} \\
-            --min-identity  {params.min_ident} \\
-            --min-aln       {params.min_aln} \\
-            --priming-window {params.prim_win} \\
-            --min-site-reads {params.site_min} \\
-            --site-bin      {params.site_bin} \\
-            --max-reads-per-site {params.site_max} \\
-            --minimap2      {params.minimap2} \\
-            --threads       {threads} \\
-            --sites-outfile  {output.sites} \\
-            --reads-outfile  {output.reads} \\
-            --timing-outfile {output.timing} \\
+            --library            {input.library} \\
+            --min-len            {params.min_len} \\
+            --min-site-reads     {params.site_min} \\
+            --site-window        {params.site_window} \\
+            --adapter            {params.adapter} \\
+            --adapter-k          {params.adapter_k} \\
+            --adapter-mismatches {params.adapter_mm} \\
+            --adapter-window     {params.adapter_win} \\
+            --min-identity       {params.min_ident} \\
+            --min-aln            {params.min_aln} \\
+            --minimap2           {params.minimap2} \\
+            --threads            {threads} \\
+            --sites-outfile      {output.sites} \\
+            --reads-outfile      {output.reads} \\
+            --timing-outfile     {output.timing} \\
         > {log} 2>&1
         """
 
@@ -78,40 +75,41 @@ def _mei_sample_files(samples, kind):
 
 
 _mei_group_dir = (config["output_dir"] + "/{cohort_id}/{bed_id}/output/sample_types/{sample_type}/output/"
-                  "mei_analysis")
+                  "merged_mei_analysis")
 
 
 rule _11B_merge_mei_sites:
     input:
         sites   = lambda wc: _mei_sample_files(_mei_group_samples(wc), "sites"),
+        reads   = lambda wc: _mei_sample_files(_mei_group_samples(wc), "reads"),
         timings = lambda wc: _mei_sample_files(_mei_group_samples(wc), "timing"),
     output:
-        sites   = _mei_group_dir + "/{sample_type}_mei_sites_all.tsv",
-        summary = _mei_group_dir + "/{sample_type}_mei_summary.tsv",
+        sites      = _mei_group_dir + "/{sample_type}_mei_sites_all.tsv",
         candidates = _mei_group_dir + "/{sample_type}_mei_candidates.tsv",
+        summary    = _mei_group_dir + "/{sample_type}_mei_summary.tsv",
     params:
-        max_frac = config.get("mei_sample_fraction", 0),
-        pres_n   = config.get("mei_present_min_reads", 1),
-        pres_win = config.get("mei_present_window", 20),
+        pres_n    = config.get("mei_present_min_reads", 3),
+        pres_win  = config.get("mei_present_window", 20),
         min_reads = config.get("mei_min_reads", 10),
         min_frac  = config.get("mei_min_fraction", 0.2),
-        max_prim  = config.get("mei_max_priming_fraction", 1.0),
-        script   = workflow.basedir + "/scripts/_11B_merge_mei_sites.py",
+        merge_d   = config.get("mei_merge_distance", 5),
+        script    = workflow.basedir + "/scripts/_11B_merge_mei_sites.py",
     threads: 1
     resources:
-        mem_mb  = 4096,
-        runtime = 30,
+        mem_mb  = lambda wc, attempt: attempt * 8192,
+        runtime = 60,
     log:
         config["output_dir"] + "/{cohort_id}/{bed_id}/output/sample_types/{sample_type}/logs/{sample_type}_11B_merge_mei_sites.log"
     shell:
         """
-        mkdir -p $(dirname {log})
-        python -u {params.script} --sites {input.sites} --timings {input.timings} \\
-            --max-sample-fraction {params.max_frac} \\
+        mkdir -p $(dirname {output.sites}) $(dirname {log})
+        python -u {params.script} --sites {input.sites} --reads {input.reads} --timings {input.timings} \\
             --present-min-reads {params.pres_n} \\
-            --present-window {params.pres_win} \\
-            --min-reads {params.min_reads} --min-fraction {params.min_frac} \\
-            --max-priming-fraction {params.max_prim} \\
-            --sites-outfile {output.sites} --summary-outfile {output.summary} \\
-            --candidates-outfile {output.candidates} 2>&1 | tee {log}
+            --present-window    {params.pres_win} \\
+            --min-reads         {params.min_reads} \\
+            --min-fraction      {params.min_frac} \\
+            --merge-distance    {params.merge_d} \\
+            --sites-outfile      {output.sites} \\
+            --candidates-outfile {output.candidates} \\
+            --summary-outfile    {output.summary} 2>&1 | tee {log}
         """

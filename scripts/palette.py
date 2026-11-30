@@ -1,4 +1,4 @@
-# fonts + colours so all the plots look the same
+# fonts + colors so all the plots look the same
 
 import os
 
@@ -42,7 +42,7 @@ def select(n):
     return [SELECT_ORDER[i % len(SELECT_ORDER)] for i in range(n)]
 
 
-# configured colours win, anything left over gets the next palette colour
+# configured colors win, the rest get the next palette color
 def default_type_colors(names, configured=None):
     configured = {k: v for k, v in (configured or {}).items() if v}
     used = {c.lower() for c in configured.values()}

@@ -1,12 +1,7 @@
 #!/usr/bin/env python
-"""Build the mobile-element library for step 11 (resources/mei_consensus.fa) from Dfam consensus sequences.
-
-Run once, on a machine with internet access:
-    python scripts/make_mei_library.py --out resources/mei_consensus.fa
-
-Each FASTA header is  >NAME#FAMILY DFAM_ACCESSION  (FAMILY = Alu, L1, SVA or HERVK), which _11A reads to report the
-family. Families not found in Dfam are listed and skipped. Consensus sequences: Dfam (https://www.dfam.org), CC0.
-"""
+# builds resources/mei_consensus.fa for step 11 from Dfam consensus sequences. needs internet, run once:
+#   python scripts/make_mei_library.py --out resources/mei_consensus.fa
+# headers look like >NAME#FAMILY ACCESSION, 11A pulls the family from there. Dfam sequences are CC0
 import argparse
 import json
 import sys
@@ -14,7 +9,7 @@ import urllib.parse
 import urllib.request
 
 API = "https://www.dfam.org/api"
-# young, still-active human elements (plus older Alu subfamilies so diverged Alus still pass 80% identity)
+# young active elements, plus some older Alus so diverged copies still hit
 NAMES = {
     "Alu": ["AluYa5", "AluYb8", "AluY", "AluSx", "AluSz", "AluJb"],
     "L1": ["L1HS_5end", "L1HS_3end", "L1HS", "L1PA2_5end", "L1PA2_3end"],
@@ -37,7 +32,7 @@ def accession_of(name):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(description="build the MEI library for step 11 from Dfam")
     p.add_argument("--out", default="resources/mei_consensus.fa")
     a = p.parse_args()
     n, missing = 0, []

@@ -1,11 +1,7 @@
 # 9F - isoform usage outliers across a group. scored per isoform, and per gene for the overall isoform mix
 #
-# Every fit is leave-one-out, as against GTEx (a sample is never in its own fit): each sample is tested against a
-# fit to the OTHER reference samples - beta-binomial per isoform, Dirichlet-multinomial for the isoform mix - and its
-# delta usage against the others' 1st-99th percentiles. Step 9 only runs for groups of at least
-# cohort_jxn_beta_min_samples samples, so there is no modified-z variant. The
-# isoform fits are the GTEx ones (cohort_fits.py, shared with 8B). A gene is tested when every sample's fit has at
-# least --n-threshold other samples.
+# fits are leave-one-out like the GTEx ones (cohort_fits.py, shared with 8B), each sample is tested against
+# the other reference samples. only runs for big groups, so no modified z here
 
 import argparse
 import concurrent.futures
@@ -27,51 +23,34 @@ OTHER = "other"
 
 def parse_args():
     p = argparse.ArgumentParser(
-        description="Score transcript (isoform) usage outliers across a cohort from the AMALGAM transcript count "
-                    "matrix. For each gene, samples with enough gene reads are compared with each other: every "
-                    "well-used isoform is tested on its own, and the gene's whole isoform mix is tested as one. "
-                    "beta_binomial (large cohorts): a beta distribution is fitted to each isoform's usage and the "
-                    "sample's isoform/gene read counts are tested with a beta-binomial; a Dirichlet is fitted to the "
-                    "isoform mix and the sample's counts are tested with a Dirichlet-multinomial (simulated p-value). "
-                    "modified_zscore (small cohorts): modified z-scores of each isoform's usage and of the total "
-                    "variation distance (TVD) of the sample's isoform mix from the cohort median. Every sample also "
-                    "gets nearest_tvd: the TVD to the closest other sample, the effect size that "
-                    "isoform mix outliers are gated on. Sample QC: outliers are called with the 9G thresholds and "
-                    "any sample whose number of genes with an isoform or isoform-mix outlier exceeds the group "
-                    "median + --qc-mad-multiplier x MAD (MAD floored at 1) fails QC; the cohort is then refitted "
-                    "with failing samples left out of every reference distribution, and they are still scored "
-                    "against it.")
+        description="Isoform usage outliers across a group from the AMALGAM count matrix: beta-binomial per isoform, "
+                    "Dirichlet-multinomial for the whole isoform mix, then sample QC and a refit without failing samples")
     p.add_argument("--tx-matrix", required=True,
-                   help="transcript_amalgam_matrix_raw.tsv: transcript_id, gene_id (gene symbol), one count column "
-                        "per sample.")
+                   help="transcript_amalgam_matrix_raw.tsv")
     p.add_argument("--outprefix", required=True,
-                   help="Writes <outprefix>_transcript_usage_scores.tsv.gz, "
-                        "<outprefix>_gene_isoform_landscape_scores.tsv.gz, <outprefix>_transcript_usage_matrix.tsv and "
-                        "<outprefix>_transcript_usage_gene_status.tsv (every gene: tested or why not, and each "
-                        "sample's gene read count).")
+                   help="output prefix")
     p.add_argument("--n-threshold", type=int, required=True,
-                   help="Minimum number of samples passing --min-gene-reads for a gene to be tested.")
+                   help="min samples passing --min-gene-reads to test a gene")
     p.add_argument("--min-gene-reads", type=float, default=50,
-                   help="A sample is used for a gene only if it has at least this many reads on the gene.")
+                   help="min reads on the gene for a sample to be used")
     p.add_argument("--min-usage", type=float, default=0.05,
-                   help="An isoform is tested on its own if, in at least one used sample, it has at least this "
-                        "usage and --min-reads reads; all other isoforms of the gene are pooled into 'other'.")
+                   help="test an isoform if some sample has this usage and --min-reads reads, the rest go into 'other'")
     p.add_argument("--min-reads", type=float, default=10)
     p.add_argument("--rescale-factor", type=float, default=1e-3,
-                   help="Usage is rescaled away from 0 and 1 before fitting: u*(1-K*eps)+eps for K categories.")
+                   help="keeps usage off 0 and 1 for the fits")
     p.add_argument("--dm-simulations", type=int, default=10000,
-                   help="Maximum Dirichlet-multinomial simulations per sample and gene.")
-    p.add_argument("--padj", type=float, default=0.05, help="Sample QC outlier calling (as 9G): maximum padj.")
-    p.add_argument("--delta", type=float, default=0.1, help="Sample QC outlier calling (as 9G): minimum |delta_usage|.")
-    p.add_argument("--tvd", type=float, default=0.1, help="Sample QC outlier calling (as 9G): minimum nearest_tvd (to the nearest other sample).")
+                   help="max DM simulations per sample and gene")
+    p.add_argument("--padj", type=float, default=0.05, help="for sample QC (same as 9G)")
+    p.add_argument("--delta", type=float, default=0.1, help="for sample QC (same as 9G)")
+    p.add_argument("--tvd", type=float, default=0.1, help="for sample QC (same as 9G)")
     p.add_argument("--qc-mad-multiplier", type=float, default=5.0,
-                   help="A sample fails QC when its outlier gene count exceeds median + this x MAD. 0 turns QC off.")
+                   help="fail samples with more outlier genes than median + this x MAD, 0 = off")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--threads", type=int, default=1)
     return p.parse_args()
 
 
-# how far each sample's isoform mix is from its closest neighbour
+# how far each sample's isoform mix is from the closest other sample
 def nearest_tvd(usage, ref):
     n_ref = int(ref.sum())
     dist = 0.5 * np.abs(usage[:, :, None] - usage[:, None, :]).sum(axis=0)
@@ -170,8 +149,7 @@ def score_gene(task):
     n_tested = int(keep.sum())
     rng = np.random.default_rng([a["seed"], zlib.crc32(gene.encode())])
 
-    # every fit leaves the sample out (cohort_fits): reference samples are fitted without themselves, samples that
-    # failed sample QC (not reference) against all reference samples
+    # samples that failed QC aren't reference, so they get compared to all the reference samples
     U_t = cat_usage[:n_tested]
     R_t = U_t * (1 - 2 * eps) + eps
     fit_mat = np.where(ref[None, :], R_t, np.nan)
@@ -269,9 +247,7 @@ def score_cohort(tx, samples, ref_all, settings, threads):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Scoring transcript usage outliers...")
-    print("******************************************************************************************\n")
+    print("9F - scoring isoform usage\n")
     args = parse_args()
     t0 = time.time()
     tx = pd.read_csv(args.tx_matrix, sep="\t")
@@ -291,12 +267,11 @@ def main():
     if args.qc_mad_multiplier > 0:
         thr, med, mad = qc_threshold(counts.values, args.qc_mad_multiplier)
         flagged = [s for s, n in counts.items() if n > thr]
-    print(f"Sample QC: genes with an isoform outlier per sample: median {med:g}, MAD {mad:g}, "
-          f"threshold {thr:g}; {len(flagged)} sample(s) fail: {', '.join(flagged) if flagged else 'none'}")
+    print(f"sample QC: median {med:g} outlier genes, MAD {mad:g}, cutoff {thr:g}, "
+          f"failed: {', '.join(flagged) if flagged else 'none'}")
     if flagged:
         ref_all = np.array([s not in set(flagged) for s in samples])
-        print(f"Refitting with {int(ref_all.sum())} reference sample(s) (failing samples are scored but not used "
-              f"as reference)...")
+        print(f"refitting with {int(ref_all.sum())} reference samples")
         iso_df, land_df, mats, status_rows = score_cohort(tx, samples, ref_all, settings, args.threads)
     qc = pd.DataFrame(dict(sample=samples, n_outlier_genes=[int(counts.get(str(s), 0)) for s in samples],
                            median=med, mad=mad, threshold=thr,
@@ -311,8 +286,7 @@ def main():
     pd.DataFrame(status_rows, columns=["gene", "status", "n_samples_used", "n_isoforms_tested"] + samples).to_csv(
         args.outprefix + "_transcript_usage_gene_status.tsv", sep="\t", index=False)
     qc.to_csv(args.outprefix + "_transcript_usage_sample_qc.tsv", sep="\t", index=False)
-    print(f"{len(iso_df)} isoform rows, {len(land_df)} gene rows written to {args.outprefix}_* "
-          f"({time.time() - t0:.0f}s)")
+    print(f"wrote {len(iso_df)} isoform rows, {len(land_df)} gene rows ({time.time() - t0:.0f}s)")
 
 
 if __name__ == "__main__":

@@ -39,25 +39,18 @@ _METRIC_DENOMINATOR: Dict[str, str] = {
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Computes per-gene, per-sample splice junction coverage/usage "
-                     "metrics for cohort-level outlier analysis (core analysis stage)."
+        description="per-gene junction tables for a sample-type group"
     )
     p.add_argument("--mapping-file",               required=True)
     p.add_argument("--bed",                        required=True)
     p.add_argument("--outdir",                     required=True,
-                   help="Directory to write one raw metrics TSV per gene into.")
+                   help="one TSV per gene goes here")
     p.add_argument("--manifest",                    required=True,
-                   help="Path to write the gene -> result-file manifest TSV to. "
-                        "Contains one row per gene in --bed.")
+                   help="gene to output file table, one row per gene")
     p.add_argument("--note",                        required=True,
-                   help="Path to write a short human-readable note to, explaining "
-                        "whether the analysis ran or was skipped (and why).")
+                   help="short note saying whether this ran or got skipped")
     p.add_argument("--min-samples",                 type=int,   default=10,
-                   help="Minimum number of unique samples in --mapping-file required "
-                        "to run the analysis at all. Groups below this are skipped "
-                        "entirely (manifest is written with every gene set to 'None', "
-                        "and --note explains why) -- fitting a per-junction cohort "
-                        "distribution from a handful of samples isn't meaningful.")
+                   help="skip groups with fewer samples than this")
     p.add_argument("--approx",                     action="store_true")
     p.add_argument("--PSI-rescale-factor",         type=float, default=1e-3)
     p.add_argument("--min-jxn-reads",              type=int,   default=20)
@@ -65,7 +58,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--genome",                     default=None)
     p.add_argument("--alu-bed",                    default=None)
     p.add_argument("--gtf",                        default=None,
-                   help="GTF/GTF.gz. If provided, adds a junction_type column (canonical / annotated / novel).")
+                   help="optional, adds a junction_type column")
     p.add_argument("--threads",                    type=int,   default=1)
     p.add_argument("--test-n-genes",               type=int,   default=None)
     return p.parse_args()
@@ -987,14 +980,12 @@ def _write_manifest(gene_info: Dict[str, Tuple[str, str, str]],
     manifest_df = pd.DataFrame(manifest_rows, columns=["gene", "result_path"])
     manifest_df.to_csv(manifest_path, sep="\t", index=False)
     n_with_data = sum(1 for r in manifest_rows if r["result_path"] != "None")
-    print(f"\nManifest written → {manifest_path} "
-          f"({n_with_data}/{len(manifest_rows)} gene(s) have results)")
+    print(f"\nwrote {manifest_path} "
+          f"({n_with_data}/{len(manifest_rows)} genes have results)")
 
 
 def main() -> None:
-    print("\n" + "*"*80)
-    print("  Cohort Junction Analysis (core metrics)")
-    print("*"*80 + "\n")
+    print("8A: cohort junction analysis")
 
     args        = parse_args()
     approx_only = args.approx
@@ -1027,7 +1018,7 @@ def main() -> None:
     if args.alu_bed:
         print(f"Loading Alu intervals from {args.alu_bed} ...")
         alu = load_alu_intervals(args.alu_bed)
-        print(f"  → {sum(len(v) for v in alu.values())} intervals")
+        print(f"  {sum(len(v) for v in alu.values())} intervals")
 
     genome_path = args.genome
     if genome_path:
@@ -1056,7 +1047,7 @@ def main() -> None:
             out_path = os.path.join(args.outdir, f"{gene}.tsv")
             finalize_columns(combined, gtf_junctions).to_csv(out_path, sep="\t", index=False)
             result_paths[gene] = out_path
-            print(f"  {gene} → {out_path}")
+            print(f"  {gene}: {out_path}")
         else:
             result_paths[gene] = None
             print(f"  {gene}: no output")

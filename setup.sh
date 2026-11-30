@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Builds this pipeline's conda environments and downloads/prepares everything under resources/ that config/config.yaml expects by default
+# sets up the conda envs and downloads what config.yaml expects under resources/
 
 set -euo pipefail
 
@@ -12,8 +12,7 @@ mkdir -p "$RESOURCES_DIR"
 log()  { echo -e "\n=== $* ==="; }
 skip() { echo "  [skip] $1 already exists"; }
 error() {
-    echo -e "\n  ERROR: $* -- see above (and any log file mentioned) for" >&2
-    echo -e "  details. Continuing to the next step.\n" >&2
+    echo -e "\n  ERROR: $*. See above (or the log file) for details. Moving on to the next step.\n" >&2
 }
 
 if command -v mamba >/dev/null 2>&1; then
@@ -41,7 +40,7 @@ export -f fetch skip
 ##############################################################################
 log "Conda environments"
 ##############################################################################
-# Builds both conda environments this pipeline needs. Skipped if already present.
+# skipped if the envs already exist
 CONDA_ENV_LOG="$RESOURCES_DIR/.setup_logs/conda_envs.log"
 mkdir -p "$RESOURCES_DIR/.setup_logs"
 echo "  Progress: tail -f $CONDA_ENV_LOG"
@@ -92,7 +91,7 @@ log "Genome (GENCODE release 44)"
             echo "  Indexing genome (samtools faidx)..."
             samtools faidx "$GENOME_FA"
         else
-            echo "  WARNING: samtools not found on PATH -- run 'samtools faidx $GENOME_FA' manually."
+            echo "  WARNING: samtools not found on PATH, run 'samtools faidx $GENOME_FA' yourself."
         fi
     fi
 ) || error "Genome step failed"
@@ -129,7 +128,7 @@ log "NanoTS"
 ##############################################################################
 log "Container images (NanoTS, Clair3-RNA, DeepVariant)"
 ##############################################################################
-# Pulled once to local .sif files so pipeline jobs never need network access to a container registry.
+# pulled once to local .sif files so jobs don't need internet
 CONTAINER_LOG="$RESOURCES_DIR/.setup_logs/containers.log"
 echo "  Progress: tail -f $CONTAINER_LOG"
 (
@@ -140,7 +139,7 @@ echo "  Progress: tail -f $CONTAINER_LOG"
     elif command -v singularity >/dev/null 2>&1; then
         SING=singularity
     else
-        echo "  ERROR: neither apptainer nor singularity is on PATH -- load the module and rerun."
+        echo "  ERROR: neither apptainer nor singularity is on PATH, load the module and rerun."
         exit 1
     fi
     echo "  Using '$SING'."
@@ -220,7 +219,7 @@ SAMPLE_ATTRIBUTES="$GTEX_RAW_DIR/GTEx_Analysis_v11_Annotations_SampleAttributesD
 fetch "https://storage.googleapis.com/adult-gtex/bulk-gex/v11/rna-seq/GTEx_Analysis_2025-08-22_v11_STARv2.7.11b_junctions.gct.gz" "$JUNCTIONS_GZ"
 fetch "https://storage.googleapis.com/adult-gtex/annotations/v11/metadata-files/GTEx_Analysis_v11_Annotations_SampleAttributesDS.txt" "$SAMPLE_ATTRIBUTES"
 
-# Identify sample IDs per tissue
+# sample IDs per tissue
 COMBINED_MAP="$GTEX_RAW_DIR/combined_sample_tissue_map.txt"
 : > "$COMBINED_MAP"
 tissues_to_filter=()
@@ -256,7 +255,7 @@ for tissue in "${!GTEX_TISSUE_MAP[@]}"; do
 
     n_samples=$(wc -l < "$sampids_file")
     if [ "$n_samples" -eq 0 ]; then
-        echo "  WARNING: no samples found for $tissue (SMTSD: $smtsd_list) -- skipping." >&2
+        echo "  WARNING: no samples found for $tissue (SMTSD: $smtsd_list), skipping." >&2
         continue
     fi
     echo "  Found $n_samples samples for $tissue."
@@ -266,11 +265,11 @@ for tissue in "${!GTEX_TISSUE_MAP[@]}"; do
 done
 
 if [ "${#tissues_to_filter[@]}" -eq 0 ]; then
-    echo "  Nothing to filter -- all tissue matrices already present."
+    echo "  all tissue matrices already there, nothing to filter."
 else
     echo "  Filtering junction count matrix for ${#tissues_to_filter[@]} tissue(s) in a single pass: ${tissues_to_filter[*]}..."
 
-    # Write each tissue's columns to its own temp output file
+    # each tissue's columns go to their own temp file
     zcat "$JUNCTIONS_GZ" | tail -n +3 | awk -F'\t' -v OFS='\t' -v idx_name='Name' -v outdir="$GTEX_RAW_DIR" '
         NR==FNR { tissue_of[$1] = $2; next }
         FNR==1 {
@@ -315,7 +314,7 @@ else
         outfile="$GTEX_DIR/gtex_${tissue}_jxn_counts.txt"
         tmpfile="$GTEX_RAW_DIR/gtex_${tissue}_jxn_counts.txt.tmp"
 
-        # The GTEx junction count matrix has some duplicate rows (unknown reason); dedupe them.
+        # the GTEx matrix has some duplicate rows for whatever reason, drop them
         num_dup_rows=$(sort "$tmpfile" | uniq -d | wc -l)
         if [ "$num_dup_rows" -gt 0 ]; then
             echo "  Removing $num_dup_rows duplicate rows from $tissue junction count matrix..."
@@ -331,16 +330,15 @@ else
         rm -f "$tmpfile"
     done
 fi
-echo "  Done. (Raw downloads kept in $GTEX_RAW_DIR for re-filtering later, "
-echo "  e.g. if you add a sample_type to GTEX_TISSUE_MAP -- safe to delete "
-echo "  if you don't expect to add more and want to reclaim the disk space.)"
+echo "  Done. Raw downloads are kept in $GTEX_RAW_DIR in case you add a sample_type to"
+echo "  GTEX_TISSUE_MAP later. You can delete them if you need the space."
 ) > "$GTEX_LOG" 2>&1 || error "GTEx step failed (see $GTEX_LOG)"
 
 ##############################################################################
 log "gnomAD"
 ##############################################################################
-# Downloaded locally by default (gnomAD v4.1 genomes sites, chrM from v3.1 ->) (~600G).
-# To query the remote HTTPS URL instead, set SKIP_GNOMAD=y and point gnomad_base and gnomad_mito_vcf to their https:// values in config.yaml.
+# gnomAD v4.1 genomes + chrM from v3.1, ~600G. to use the remote files instead, set SKIP_GNOMAD=y
+# and point gnomad_base / gnomad_mito_vcf at their https:// URLs in config.yaml
 GNOMAD_LOG="$RESOURCES_DIR/.setup_logs/gnomad.log"
 echo "  Progress: tail -f $GNOMAD_LOG"
 GNOMAD_CHROMS=(chr1 chr2 chr3 chr4 chr5 chr6 chr7 chr8 chr9 chr10 chr11 chr12 \
@@ -350,7 +348,7 @@ GNOMAD_PARALLEL="${GNOMAD_PARALLEL:-6}"
 
 (
     if [ "${SKIP_GNOMAD:-n}" = "y" ]; then
-        echo "  SKIP_GNOMAD=y set -- skipping. Remember to point gnomad_base/"
+        echo "  SKIP_GNOMAD=y, skipping. Remember to point gnomad_base/"
         echo "  gnomad_mito_vcf back at their https:// values in config.yaml."
     else
         echo "  Downloading gnomAD v4.1 (${#GNOMAD_CHROMS[@]} autosome/X/Y VCFs) + chrM"
@@ -371,13 +369,12 @@ GNOMAD_PARALLEL="${GNOMAD_PARALLEL:-6}"
 ##############################################################################
 log "ClinVar"
 ##############################################################################
-# Downloaded locally by default (GRCh38 VCF, ~200MB).
-# Set SKIP_CLINVAR=y to skip and set clinvar_vcf's https:// value in config.yaml.
+# GRCh38 VCF, ~200MB. SKIP_CLINVAR=y skips it (then set clinvar_vcf to the https:// URL in config.yaml)
 CLINVAR_LOG="$RESOURCES_DIR/.setup_logs/clinvar.log"
 echo "  Progress: tail -f $CLINVAR_LOG"
 (
     if [ "${SKIP_CLINVAR:-n}" = "y" ]; then
-        echo "  SKIP_CLINVAR=y set -- skipping. Remember to point clinvar_vcf back"
+        echo "  SKIP_CLINVAR=y, skipping. Remember to point clinvar_vcf back"
         echo "  at its https:// value in config.yaml."
     else
         echo "  Downloading ClinVar..."
@@ -392,7 +389,7 @@ echo "  Progress: tail -f $CLINVAR_LOG"
 ##############################################################################
 log "CADD-scripts v1.7.1"
 ##############################################################################
-# CADD.sh -m needs a `snakemake` >=8.25.2 binary on PATH (this pipeline's main env runs Snakemake 7.x).
+# CADD.sh -m needs snakemake >= 8.25.2 on PATH (our main env has 7.x)
 COMPILE_VARIANTS_ENV_DIR="$SCRIPT_DIR/envs/conda_env_compile_variants"
 CADD_SNAKEMAKE_SHIM_DIR="$RESOURCES_DIR/.cadd_snakemake_shim"
 mkdir -p "$CADD_SNAKEMAKE_SHIM_DIR"
@@ -403,20 +400,16 @@ echo "  Progress: tail -f $CADD_LOG"
 RUN_CADD_TEST=y
 if [ -t 0 ] && [ -t 1 ]; then
     echo ""
-    echo "  CADD-scripts setup can optionally run a real test-scoring pass"
-    echo "  against its bundled test VCF (see below). This finishes building"
-    echo "  every conda env CADD.sh needs (beyond install.sh's own narrower"
-    echo "  env-build target) and confirms scoring actually works -- but it's"
-    echo "  slow the first time (several GB per env, several envs)."
+    echo "  Optionally run CADD on its test VCF. This builds all of CADD's conda envs and checks"
+    echo "  that scoring works, but it's slow the first time (several envs, several GB each)."
     read -r -p "  Run the CADD test-scoring pass now? [Y/n] " _cadd_test_answer
     case "$_cadd_test_answer" in
         [nN]*) RUN_CADD_TEST=n ;;
         *)     RUN_CADD_TEST=y ;;
     esac
     if [ "$RUN_CADD_TEST" = n ]; then
-        echo "  Skipping -- envs will instead get built/finished the first time"
-        echo "  a real sample actually runs CADD (slower there, and could race"
-        echo "  if multiple compile_variants.py runs hit a missing env at once)."
+        echo "  Skipping. The envs will get built the first time a sample runs CADD instead"
+        echo "  (slower, and several samples at once can trip over each other)."
     fi
 fi
 
@@ -443,20 +436,15 @@ fi
         skip "$CADD_DIR/CADD.sh (repo already cloned)"
     fi
 
-    # CADD-scripts' own regulatory-sequence env pins an old TensorFlow which breaks at runtime. Patched here.
+    # CADD's regulatory-sequence env pins an old TensorFlow that breaks with newer protobuf, so pin protobuf
     REGSEQ_YML="$CADD_DIR/envs/regulatorySequence.yml"
     if [ ! -f "$REGSEQ_YML" ]; then
-        echo "  WARNING: could not find CADD-scripts' regulatory-sequence env yaml"
-        echo "  (expected $REGSEQ_YML) -- skipping the protobuf pin below. If"
-        echo "  annotate_regseq later fails with a protobuf error (\"Descriptors"
-        echo "  cannot be created directly\" or similar), pin protobuf<3.20 in"
-        echo "  that env's yaml manually and rebuild it."
+        echo "  WARNING: couldn't find $REGSEQ_YML, so protobuf isn't pinned. If annotate_regseq"
+        echo "  fails with a protobuf error later, pin protobuf<3.20 in that yaml and rebuild the env."
     elif grep -q "protobuf" "$REGSEQ_YML"; then
         skip "protobuf pin in $REGSEQ_YML (already present)"
     else
-        echo "  Pinning protobuf<3.20 in $REGSEQ_YML (works around a TensorFlow/"
-        echo "  protobuf version mismatch in CADD-scripts' own env spec -- see"
-        echo "  comment above)."
+        echo "  Pinning protobuf<3.20 in $REGSEQ_YML"
         cp "$REGSEQ_YML" "$REGSEQ_YML.orig"
         if python3 -c "import yaml" 2>/dev/null; then
             python3 - "$REGSEQ_YML" <<'PYEOF'
@@ -465,7 +453,7 @@ path = sys.argv[1]
 with open(path) as f:
     spec = yaml.safe_load(f)
 deps = spec.setdefault('dependencies', [])
-# Add to an existing pip: sub-list if present, else as a plain conda dependency.
+# add it to the pip: list if there is one, otherwise as a normal dependency
 pip_list = None
 for d in deps:
     if isinstance(d, dict) and 'pip' in d:
@@ -479,9 +467,8 @@ with open(path, 'w') as f:
     yaml.safe_dump(spec, f, default_flow_style=False, sort_keys=False)
 PYEOF
         else
-            echo "  WARNING: python3's yaml module isn't available -- falling back to a"
-            echo "  plain text append. Verify $REGSEQ_YML by hand if the formatting looks off."
-            printf '\n# Pinned by setup.sh -- works around a TensorFlow/protobuf version mismatch.\n  - protobuf<3.20\n' >> "$REGSEQ_YML"
+            echo "  WARNING: no python yaml module, appending as plain text. Check $REGSEQ_YML looks right."
+            printf '\n# pinned by setup.sh (TensorFlow/protobuf mismatch)\n  - protobuf<3.20\n' >> "$REGSEQ_YML"
         fi
     fi
 
@@ -499,14 +486,12 @@ PYEOF
         pre_answer=y
     fi
 
-    echo "  Running CADD's own installer, answering its prompts automatically"
+    echo "  Running CADD's installer with these answers:"
     echo "    1. Install conda/mamba environments?"
-    echo "    2. Install CADD for GRCh37/hg19?       -> n (not used by this pipeline;"
+    echo "    2. Install CADD for GRCh37/hg19?       -> n"
     echo "    3. Install CADD for GRCh38/hg38?       -> y"
     echo "    4. Load annotations?                   -> \$ann_answer (~336GB if needed)"
-    echo "    5. Load prescored variants?             -> \$pre_answer (~81GB if needed;"
-    echo "       speeds up scoring -- the prescored SNV file covers all possible genome-wide SNVs,"
-    echo "       so any SNV this pipeline queries does not need to be computed from scratch)"
+    echo "    5. Load prescored variants?             -> \$pre_answer (~81GB if needed, makes SNV scoring much faster)"
     echo "    6-8. (only asked if #5 is y) with-anno / without-anno / InDels"
     echo "       prescored -> n / \$pre_answer / \$pre_answer"
     echo "    9. Ready to continue?                   -> y"
@@ -537,7 +522,7 @@ PYEOF
         BUILT_REGSEQ_ENV_DIR="${BUILT_REGSEQ_YAML%.yaml}"
         if [ -x "$BUILT_REGSEQ_ENV_DIR/bin/pip" ]; then
             CURRENT_PROTOBUF="$("$BUILT_REGSEQ_ENV_DIR/bin/pip" show protobuf 2>/dev/null | awk '/^Version:/{print $2}')"
-            # 3.20 is the first incompatible release, so a string comparison is enough.
+            # 3.20 is the first bad release
             case "$CURRENT_PROTOBUF" in
                 ""|3.19.*|3.1[0-8].*|3.[0-9].*|2.*)
                     ;;
@@ -550,12 +535,12 @@ PYEOF
         fi
     fi
 
-    # Generate CADD_wrapper.sh -- what config.yaml's cadd_script should point to. It builds its own clean PATH 
-    # (stripping conda_env_compile_variants's bin/, so its `perl` doesn't leak into CADD.sh's per-rule conda environments).
+    # CADD_wrapper.sh is what cadd_script should point at. it drops the compile_variants env from PATH so its
+    # perl doesn't get picked up inside CADD's own conda envs
     CADD_WRAPPER="$CADD_DIR/CADD_wrapper.sh"
     cat > "$CADD_WRAPPER" <<WRAPPER_EOF
 #!/bin/bash
-# Auto-generated by setup.sh -- do not edit directly; rerun setup.sh to regenerate.
+# made by setup.sh, rerun setup.sh to regenerate
 set -euo pipefail
 SHIM_DIR="$CADD_SNAKEMAKE_SHIM_DIR"
 STRIP_DIR="$COMPILE_VARIANTS_ENV_DIR/bin"
@@ -572,28 +557,21 @@ WRAPPER_EOF
     chmod +x "$CADD_WRAPPER"
     echo "  Generated $CADD_WRAPPER (point config.yaml's cadd_script here, not at CADD.sh)."
 
-    # Run a real scoring pass against CADD-scripts' bundled test VCF, once, -- this builds every conda env CADD.sh needs
-    # and confirms scoring works before any real sample touches it, avoiding concurrent compile_variants.py runs each trying to build the same missing env.
+    # score CADD's test VCF once so all its envs get built now, not by several samples at the same time later
     if [ "$RUN_CADD_TEST" = "n" ]; then
-        echo "  Skipping the real scoring pass (user chose to trust the installation)."
-        echo "  Conda envs will instead get built/finished on first real use."
+        echo "  Skipping the test run, envs will get built on first use."
     else
         n_envs="$(count_complete_cadd_envs)"
-        echo "  Running a real scoring pass (via CADD_wrapper.sh) against the bundled"
-        echo "  test VCF ($n_envs/5 expected conda envs currently complete) to"
-        echo "  force-build the full env set (beyond install.sh's own narrower"
-        echo "  env-build target) and confirm scoring works. Already-complete envs"
-        echo "  are skipped, so this is cheap when everything's already built, and"
-        echo "  slow (conda solves + several envs, several GB each) the first time."
+        echo "  Scoring CADD's test VCF to build its envs ($n_envs/5 done so far). Slow the first time."
         ( cd "$CADD_DIR" && ./CADD_wrapper.sh -m -c 1 -o /tmp/cadd_setup_test_output.tsv.gz -g GRCh38 test/input.vcf.gz )
         rm -f /tmp/cadd_setup_test_output.tsv.gz
         n_envs="$(count_complete_cadd_envs)"
-        echo "  CADD test-scoring pass done -- $n_envs/5 envs now complete."
+        echo "  CADD test run done, $n_envs/5 envs built."
     fi
 ) > "$CADD_LOG" 2>&1 || error "CADD-scripts step failed (see $CADD_LOG)"
 
 ##############################################################################
-log "ANNOVAR (requires free registration -- cannot be auto-downloaded)"
+log "ANNOVAR (needs a free registration, can't be downloaded automatically)"
 ##############################################################################
 (
     ANNOVAR_DIR="$RESOURCES_DIR/annovar"
@@ -620,7 +598,7 @@ EOF
 ) || error "ANNOVAR check failed"
 
 ##############################################################################
-log "SpliceAI precomputed scores (requires a free BaseSpace account -- cannot be auto-downloaded)"
+log "SpliceAI precomputed scores (needs a free BaseSpace account, can't be downloaded automatically)"
 ##############################################################################
 (
     SPLICEAI_DIR="$RESOURCES_DIR/spliceai_data"
@@ -634,7 +612,7 @@ log "SpliceAI precomputed scores (requires a free BaseSpace account -- cannot be
   MISSING: $SPLICEAI_SNV (+.tbi)
            $SPLICEAI_INDEL (+.tbi)
 
-  SpliceAI's precomputed scores are only distributed via Illumina BaseSpace, which requires a free account.
+  SpliceAI's precomputed scores are only on Illumina BaseSpace (free account needed).
     1. Create a free BaseSpace account (if you don't already have one):
          https://basespace.illumina.com
     2. Go to the SpliceAI precomputed scores project:
@@ -646,18 +624,15 @@ log "SpliceAI precomputed scores (requires a free BaseSpace account -- cannot be
          $SPLICEAI_DIR
        (i.e. $SPLICEAI_SNV etc., not a nested subfolder)
 
-  These files are free for academic/non-profit use; other use requires a
-  commercial license from Illumina, Inc. (same terms as the spliceai
-  package/models this pipeline already runs live via run_SpliceAI_chunk).
+  They're free for academic/non-profit use, otherwise you need a license from Illumina.
 EOF
     fi
 ) || error "SpliceAI precomputed scores check failed"
 
 ##############################################################################
-log "OMIM (bundled with this repo -- see below for how to refresh it)"
+log "OMIM (comes with the repo)"
 ##############################################################################
-# OMIM.tsv ships with this repo directly rather than being downloaded by
-# this script; this section just checks it's present.
+# just checks OMIM.tsv is there
 (
     OMIM_FILE="$RESOURCES_DIR/omim_data/OMIM.tsv"
     if [ -s "$OMIM_FILE" ]; then
@@ -666,18 +641,14 @@ log "OMIM (bundled with this repo -- see below for how to refresh it)"
         cat <<EOF
   MISSING: $OMIM_FILE
 
-  This is unexpected -- OMIM.tsv is normally bundled with this repo, so if
-  it's missing, something didn't copy over correctly when this repo was cloned/copied.
+  OMIM.tsv comes with the repo, so something went wrong when it was copied.
 
-  If you want to update to a newer OMIM release, OMIM data requires an institutional license (https://omim.org/downloads).
-  Download an updated copy and replace:
-    $OMIM_FILE
-
-  Whatever you put there must be a tab-separated file containing (at least) these four columns:
+  To use a newer OMIM release (needs an institutional license, https://omim.org/downloads),
+  replace $OMIM_FILE with a tab-separated file that has at least these columns:
     approved_gene_symbol    Gene symbol
     phenotypes              Associated disease phenotype(s)
     inheritance_patterns    Associated inheritance pattern(s)
-    haploinsufficient       TRUE/FALSE. Only affects tiering for AD/XLD genes. Empty/missing is treated the same as FALSE.
+    haploinsufficient       TRUE/FALSE, only used for tiering AD/XLD genes (empty = FALSE)
 EOF
     fi
 ) || error "OMIM check failed"
@@ -685,8 +656,7 @@ EOF
 ##############################################################################
 log "AMALGAM (used by rules/9_merge_results.smk)"
 ##############################################################################
-# Isoform discovery/quantification (github.com/RNA-ROB/amalgam).
-# Gets its own dedicated conda env so its pinned dependencies can't conflict with the rest of the pipeline's.
+# AMALGAM (github.com/RNA-ROB/amalgam), in its own env so its pins don't clash with ours
 AMALGAM_LOG="$RESOURCES_DIR/.setup_logs/amalgam.log"
 (
     AMALGAM_DIR="$RESOURCES_DIR/amalgam"
@@ -698,9 +668,7 @@ AMALGAM_LOG="$RESOURCES_DIR/.setup_logs/amalgam.log"
             || git clone git@github.com:RNA-ROB/amalgam.git "$AMALGAM_DIR"
     fi
 
-    # AMALGAM's own conda_requirements.txt hard-pins some packages to
-    # versions that don't actually solve together against python=3.11, so
-    # write a known-solvable pin set here instead of using it as-is.
+    # AMALGAM's conda_requirements.txt doesn't solve with python 3.11, so use our own pins
     AMALGAM_REQ_CUSTOM="$AMALGAM_DIR/conda_requirements_custom.txt"
     cat > "$AMALGAM_REQ_CUSTOM" <<'REQEOF'
 biopython>=1.79,<2
@@ -732,8 +700,8 @@ REQEOF
 ##############################################################################
 log "Mobile-element library for step 11 (Dfam consensus sequences)"
 ##############################################################################
-# Alu, L1, SVA and HERV-K consensus sequences from the Dfam API (needs internet), used
-# by step 11 (mei_analysis) only. To refresh it, delete resources/mei_consensus.fa and rerun this script.
+# Alu/L1/SVA/HERV-K consensus sequences from Dfam (needs internet), only used by step 11.
+# delete resources/mei_consensus.fa and rerun to refresh it
 MEI_LOG="$RESOURCES_DIR/.setup_logs/mei_library.log"
 (
     MEI_LIB="$RESOURCES_DIR/mei_consensus.fa"

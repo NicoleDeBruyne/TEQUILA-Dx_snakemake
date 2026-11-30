@@ -14,25 +14,16 @@ import traceback
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Phases reads from an RNA-seq BAM file that cover gene regions of interest.")
+        description="phase RNA reads over the genes of interest")
     parser.add_argument("--bam", type=str, required=True)
     parser.add_argument("--wgs-vcf", type=str,
-        help="Phased WGS VCF (from _1F_phase_wgs_variants.py). When given, phasing uses only PASS heterozygous "
-             "WGS variants (and their WGS phase sets) instead of NanoTS/Clair3/DeepVariant calls, no RNA depth "
-             "or allele-fraction filter is applied, the read-end bias filter is turned off, and haplotype labels "
-             "follow the WGS phase.")
+        help="phased WGS VCF from 1F. if given, phase with PASS het WGS variants only and skip the RNA filters")
     parser.add_argument("--nanoTS-vcf", type=str,
-        help="NanoTS VCF (already internally phased -- has its own GT/PS). Per gene, the trusted "
-             "variant set is selected directly from here: every PASS/DP-filtered variant overlapping "
-             "the gene region, PLUS every PASS/DP-filtered variant anywhere else in this VCF that "
-             "shares a phase set (PS) with one of those -- see select_nanoTS_variants_for_gene(). No AF "
-             "filter is applied to NanoTS -- its genotypes are trusted directly, not used as a "
-             "confidence-scored candidate the way Clair3/DeepVariant indels still are.")
+        help="NanoTS VCF (already phased). variants in the gene plus anything sharing their PS, no AF filter")
     parser.add_argument("--clair3-vcf", type=str,
-        help="Clair3 VCF, used only for indels shared with --deepvariant-vcf that NanoTS didn't already "
-             "call -- see select_candidate_indels_for_gene().")
+        help="Clair3 VCF, only used for indels shared with DeepVariant that NanoTS missed")
     parser.add_argument("--deepvariant-vcf", type=str,
-        help="DeepVariant VCF, used the same way as --clair3-vcf (indel agreement partner).")
+        help="DeepVariant VCF, paired with --clair3-vcf for indels")
     parser.add_argument("--region", type=str)
     parser.add_argument("--bed", type=str)
     parser.add_argument("--genome", type=str, required=True)
@@ -40,8 +31,7 @@ def parse_args():
     parser.add_argument("--name", type=str, default="SAMPLE")
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument('--snvs-only', action='store_true',
-        help="Exclude NanoTS indels from the trusted set (SNVs only). Candidate indels "
-             "(Clair3/DeepVariant-shared) are unaffected by this flag.")
+        help="drop NanoTS indels (doesn't touch the Clair3/DeepVariant indels)")
     parser.add_argument('--min-dp', type=int, default=20,
         help="Minimum DP for a NanoTS or candidate-indel variant to be selected at all. Default: 20")
     parser.add_argument('--min-af', type=float, default=0.1,
@@ -2174,15 +2164,7 @@ def phase_reads(
 
 def main():
 
-    print(
-        "\n\n\n******************************************************************************************"
-    )
-    print(
-        "Phasing reads from RNA-seq data..."
-    )
-    print(
-        "******************************************************************************************\n"
-    )
+    print("3A: phasing reads")
 
     args = parse_args()
 

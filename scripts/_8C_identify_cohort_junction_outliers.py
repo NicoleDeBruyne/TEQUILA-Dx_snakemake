@@ -1,4 +1,4 @@
-# 8C - call cohort junction outliers from the 8B scores (for each threshold set) and turn them into splice events
+# 8C - call cohort junction outliers from the 8B scores and turn them into splice events
 
 from __future__ import annotations
 
@@ -38,35 +38,28 @@ _METRIC_EVENTS: Dict[str, List[str]] = {
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Reads a combined scored TSV from _8B_fit_and_score_cohort_junctions.py, "
-                     "applies thresholds, and writes outlier outputs (step 8C)."
+        description="apply thresholds to the 8B scores and write outliers"
     )
     p.add_argument("--outprefix",                  required=True)
     p.add_argument("--bed",                        required=True)
     add_alias_map_arg(p)
     p.add_argument("--approx",                     action="store_true")
     p.add_argument("--has-ipa",                    action="store_true",
-                   help="Set if --genome was provided to _8A_cohort_junction_analysis.py "
-                        "(enables testing junction_IPA_ratio as a metric).")
+                   help="set if 8A was given --genome (adds IPA)")
     p.add_argument("--coverage-threshold",         type=int,   default=20)
     p.add_argument("--phasing-threshold",          type=float, default=0.5,
-                   help="Minimum fraction of bulk coverage that must be phased "
-                        "(hap1+hap2 denom / bulk denom) for haplotype metrics to be scored.")
+                   help="min fraction of bulk coverage that's phased to score the haplotypes")
     method_group = p.add_mutually_exclusive_group(required=True)
     method_group.add_argument(
         "--bb-thresholds",
         nargs="*", default=None,
         metavar="PADJ:DELTA",
-        help="Use beta-binomial testing thresholds. One or more padj:delta "
-             "threshold pairs, e.g. 0.05:0.1 0.01:0.1 0.01:0.2 -- each "
-             "combination produces its own output subdirectory.")
+        help="beta-binomial padj:delta pairs, e.g. 0.05:0.1 0.01:0.2. each gets its own folder")
     method_group.add_argument(
         "--z-thresholds",
         nargs="*", default=None,
         metavar="MODZ:DELTA",
-        help="Use modified z-score testing thresholds. One or more modZ:delta "
-             "threshold pairs, e.g. 3.5:0.1 5:0.1. "
-             "Defaults to 3.5:0.1 if the flag is given with no values.")
+        help="modified z-score modZ:delta pairs, e.g. 3.5:0.1 5:0.1 (3.5:0.1 if left empty)")
     p.add_argument("--threads",                    type=int,   default=1)
     return p.parse_args()
 
@@ -909,7 +902,7 @@ def main() -> None:
                 header = f"  {'Sample':<40}" + "".join(f"{h:>{col_w}}" for h in header_metrics)
                 sep    = f"  {'-'*40}" + ("-"*col_w) * len(header_metrics)
                 print("\n" + "="*len(sep.rstrip()))
-                print(f"  Outlier summary -- {thr_desc}")
+                print(f"  Outlier summary: {thr_desc}")
                 print("  (samples ranked by total genes with outlier)")
                 print("="*len(sep.rstrip()))
                 print(header); print(sep)

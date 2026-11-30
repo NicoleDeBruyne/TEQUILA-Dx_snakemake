@@ -35,7 +35,7 @@ from palette import darker
 
 
 rcParams["pdf.fonttype"] = 42
-# layout / colour / drawing constants
+# layout / color / drawing constants
 FONT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
 if os.path.isdir(FONT_DIR):
     for _f in sorted(os.listdir(FONT_DIR)):
@@ -129,7 +129,7 @@ def parse_args():
     p.add_argument("--samples", nargs="*", default=[], help="All samples on the panel (same order as --sample-types).")
     p.add_argument("--sample-types", nargs="*", default=[])
     p.add_argument("--colors", nargs="*", default=[],
-                   help="Per-sample hex colour (same order as --samples), from the sample type.")
+                   help="hex color per sample (same order as --samples)")
     p.add_argument("--coverage-threshold", type=int, default=50,
                    help="Minimum metric denominator for a sample to appear in a distribution panel.")
     p.add_argument("--top-n", type=int, default=0,
@@ -3073,7 +3073,7 @@ def _draw_gene_pages(pdf, args, sample, shown_name, mine, regions, tx_by_gene, h
                 n_group = 1 + sum(len(m_) for t_, m_, _c in qc_ctx["tgroups"] if t_ == qc_ctx["stype"])
                 recur = (f"  (outlier in {e['nsamples']}/{n_group} {qc_ctx['stype']} samples)"
                          if e.get("nsamples") else "")
-                title = (f"{' / '.join(e['labels'])}{recur}  —  "
+                title = (f"{' / '.join(e['labels'])}{recur}  |  "
                          + "; ".join(f"{j} ({junction_annotation(tx, j)})" for j in e["junctions"]))
                 title = fit_text(title, full_w, 6.5 * FS, "bold")
                 ev_pairs = [p_ for p_ in pairs if p_[1] in e["junctions"]] if manifests else []

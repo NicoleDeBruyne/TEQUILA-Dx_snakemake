@@ -1,10 +1,8 @@
 # 3C - check how well the RNA read phasing agrees with the sample's own WGS phasing
 # (only for samples that have a WGS VCF)
 #
-# Also compares the first two --mode runs read by read (<outprefix>_reads.tsv; normally RNA-only vs WGS-aided): of
-# the reads both runs put on a haplotype, how many land on the same one. Hap labels are arbitrary, so within each
-# phase block of the first run (the reads' PS tag; the whole gene when reads carry none) the label pairing that
-# agrees best (same or swapped) is used.
+# also compares the first two --mode runs read by read (RNA-only vs WGS-aided): how many reads land on the same
+# haplotype in both. hap labels are arbitrary, so within each phase block the best label pairing is used
 
 import argparse
 import itertools
@@ -24,23 +22,19 @@ GENE_COLS = ["sample", "mode", "gene", "wgs_het_sites", "wgs_phased_sites", "ass
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Compare the haplotype BAMs from read phasing with the phase of heterozygous SNVs in the "
-                    "sample's WGS VCF. For each WGS het site the alt allele is placed on hap1 or hap2 from the "
-                    "reads, and every pair of sites in the same WGS phase block is scored as agreeing or not "
-                    "on cis vs trans. Hap labels are arbitrary per gene, so only relative phase is compared.")
+        description="Check the RNA read phasing against the phased het SNVs in the WGS VCF (cis vs trans for "
+                    "each pair of sites in a WGS phase block)")
     parser.add_argument("--sample", required=True)
     parser.add_argument("--wgs-vcf", required=True,
-        help="Panel WGS VCF from _1E_prepare_wgs_vcf.py. Use this one, not the 1F output: 1F already "
-             "mixes in the NanoTS phase blocks, so it isn't an independent truth set.")
+        help="1E's panel VCF (not 1F's, that one already has the NanoTS blocks merged in)")
     parser.add_argument("--mode", nargs="+", required=True, metavar="NAME=MAPPING",
-        help="One or more phasing runs to check, as name=gene_bam_mapping_file.tsv "
-             "(e.g. wgs_blinded=... wgs_aided=...).")
+        help="phasing runs to check, as name=gene_bam_mapping_file.tsv")
     parser.add_argument("--min-depth", type=int, default=5,
-        help="Reads needed on each haplotype at a site before we trust where its alt allele went.")
+        help="min reads on each haplotype at a site")
     parser.add_argument("--min-frac", type=float, default=0.8,
-        help="Alt fraction needed on the alt haplotype (and at most 1 - this on the other one).")
+        help="min alt fraction on the alt haplotype (max 1 - this on the other)")
     parser.add_argument("--outprefix", required=True,
-        help="Writes <outprefix>_sites.tsv and <outprefix>_genes.tsv.")
+        help="writes <outprefix>_sites.tsv and <outprefix>_genes.tsv")
     return parser.parse_args()
 
 
@@ -84,8 +78,7 @@ def check_mode(mode, mapping_path, hets, args):
     mapping = pd.read_csv(mapping_path, sep="\t", dtype=str)
     site_rows, gene_rows = [], []
     for _, m in mapping.iterrows():
-        # genes that couldn't be phased are in the mapping file with empty hap1/hap2 columns: leave them out, so
-        # only phased genes are checked and counted (_10R counts these rows as phased genes)
+        # skip genes that couldn't be phased (empty hap1/hap2), 10R counts these rows as phased genes
         if not all(isinstance(m.get(c), str) and m[c].strip() and os.path.isfile(m[c]) for c in ("hap1_bam", "hap2_bam")):
             continue
         chrom, span = m["region"].split(":")
@@ -113,7 +106,7 @@ def check_mode(mode, mapping_path, hets, args):
             for a, b in itertools.combinations(block, 2):
                 pairs += 1
                 agree += (a[2] == b[2]) == (a[3] == b[3])
-            # neighbouring sites only, closer to the usual switch error idea
+            # neighboring sites only, closer to the usual switch error idea
             for a, b in zip(block, block[1:]):
                 adjacent += 1
                 adjacent_bad += (a[2] == b[2]) != (a[3] == b[3])
@@ -125,8 +118,7 @@ def check_mode(mode, mapping_path, hets, args):
 
 
 def hap_reads(mapping_path):
-    """{gene: {read name: (hap 1/2, phase block of the read or None)}} from a run's per-gene haplotype BAMs
-    (primary alignments only); genes without haplotype BAMs are left out"""
+    # {gene: {read: (hap, phase block)}} from a run's haplotype BAMs
     out = {}
     for _, m in pd.read_csv(mapping_path, sep="\t", dtype=str).iterrows():
         if not all(isinstance(m.get(c), str) and m[c].strip() and os.path.isfile(m[c]) for c in ("hap1_bam", "hap2_bam")):
@@ -143,8 +135,7 @@ def hap_reads(mapping_path):
 
 
 def compare_reads(sample, first_map, second_map):
-    """per gene and phase block of the first run: reads phased by each run and by both, and how many of those
-    land on the same haplotype once the labels are paired up"""
+    # per gene and phase block: reads phased by each run, by both, and how many agree
     a_all, b_all = hap_reads(first_map), hap_reads(second_map)
     rows = []
     for gene in sorted(set(a_all) | set(b_all)):

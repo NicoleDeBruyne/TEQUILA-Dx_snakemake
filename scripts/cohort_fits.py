@@ -1,18 +1,8 @@
-# cohort_fits.py - within-cohort fits for the in-house junction (8B) and isoform (9F) tests.
-#
-# Every fit is leave-one-out: a sample is always compared with a fit to the OTHER samples, as a sample is compared
-# with GTEx (never part of the GTEx fit). Within that, the fits follow the GTEx ones (5B1/5B2):
-#   beta        scipy-equivalent MLE; when the samples' variance is below tol, the fixed fit
-#               alpha = mean/tol, beta = (1 - mean)/tol (concentration 1/tol around the mean)
-#   p1 / p99    1st and 99th percentiles of the OTHER samples (m of them): with m < 30, their minimum and
-#               maximum; with m >= 30, the (k+1)-th smallest and largest, k = ceil(m * 0.01) (e.g. 30 others:
-#               the 2nd and 29th ranked)
-#   modified z  median and MAD of the other samples (MAD from the mean absolute deviation when it is ~0, and at
-#               least tol, like the beta fit's floor, so a sample that differs from non-varying others is testable)
-#
-# All functions take a feature x sample matrix with NaN for "no value" (not covered, or not a reference sample).
-# A sample with no value leaves nothing out: it gets the fit to every sample with a value. A fit to fewer than
-# n_threshold samples is "low_n", as in the GTEx fits.
+# leave-one-out cohort fits for the junction (8B) and isoform (9F) tests, done the same way as the GTEx fits:
+#   beta        same MLE as scipy, with the fixed alpha = mean/tol, beta = (1 - mean)/tol fit when variance < tol
+#   p1 / p99    min/max of the other samples, or trim ceil(1%) off each end once there are 30+ of them
+#   modified z  median and MAD of the other samples (MAD at least tol)
+# input is a feature x sample matrix with NaN for no value. fewer than n_threshold values = "low_n"
 
 import numpy as np
 from scipy.special import digamma, polygamma
@@ -24,7 +14,7 @@ MEANAD_CONST = 0.7979
 
 
 def fit_beta_one(x, tol, n_threshold):
-    """(n, alpha, beta, expected) for one set of values, exactly as the GTEx fits (5B1 fit_beta_dist)"""
+    # (n, alpha, beta, expected), same as 5B1's fit_beta_dist
     x = np.asarray(x, dtype=np.float64)
     x = x[np.isfinite(x)]
     n = len(x)
@@ -41,8 +31,7 @@ def fit_beta_one(x, tol, n_threshold):
 
 
 def _beta_mle_from_stats(xbar, var, s1, s2):
-    """Newton MLE for many beta fits at once, from each fit's mean, variance, mean log x and mean log(1 - x)
-    (the same maximum as scipy's beta.fit(floc=0, fscale=1), much faster)"""
+    # Newton MLE for lots of beta fits at once (same answer as scipy's beta.fit, much faster)
     xbar, var = np.asarray(xbar, dtype=np.float64), np.asarray(var, dtype=np.float64)
     s1, s2 = np.asarray(s1, dtype=np.float64), np.asarray(s2, dtype=np.float64)
     k = len(xbar)
@@ -83,9 +72,8 @@ def _beta_mle_from_stats(xbar, var, s1, s2):
 
 
 def loo_beta(mat, tol, n_threshold):
-    """leave-one-out beta fit for every feature x sample: object arrays (n, alpha, beta, expected), each cell the
-    fit to the other samples (fit_beta_one on them). Sufficient statistics come from the row sums minus the
-    sample's own value, so it's one vectorised Newton fit, not one scipy fit per cell"""
+    # beta fit to the other samples for every cell. row sums minus the sample's own value, so it's one
+    # vectorized fit instead of one scipy fit per cell
     mat = np.asarray(mat, dtype=np.float64)
     n_feat, n_samp = mat.shape
     shape = (n_feat, n_samp)
@@ -142,8 +130,7 @@ def loo_beta(mat, tol, n_threshold):
 
 
 def loo_range(mat):
-    """leave-one-out 1st/99th percentiles (p1, p99) for every feature x sample: the others' minimum/maximum when
-    there are fewer than TRIM_MIN_OTHERS of them, otherwise the (k+1)-th smallest/largest, k = ceil(m * 0.01)"""
+    # p1/p99 of the other samples: min/max under TRIM_MIN_OTHERS, otherwise trim ceil(1%) off each end
     mat = np.asarray(mat, dtype=np.float64)
     n_feat, n_samp = mat.shape
     p1 = np.full((n_feat, n_samp), np.nan)
@@ -168,8 +155,7 @@ def loo_range(mat):
 
 
 def loo_modz(mat, tol, n_threshold):
-    """leave-one-out median and MAD for every feature x sample: object arrays (n, median, mad); "low_n" when
-    fewer than n_threshold others; the MAD is at least tol"""
+    # median and MAD of the other samples for every cell
     mat = np.asarray(mat, dtype=np.float64)
     n_feat, n_samp = mat.shape
     valid = ~np.isnan(mat)
@@ -191,8 +177,8 @@ def loo_modz(mat, tol, n_threshold):
                 mad = np.nanmedian(dev, axis=1)
                 meanad = np.nanmean(dev, axis=1)
         mad = np.where(mad < tol, meanad * (MODZ_CONST / MEANAD_CONST), mad)
-        # others that (almost) don't vary: the MAD is floored at tol, as the beta fit's variance is (the GTEx rule),
-        # so a sample that differs is still testable (with the sample left out, nothing else lifts the spread)
+        # floor the MAD at tol like the beta fit, otherwise a sample that differs from others that don't vary
+        # can't be tested
         mad = np.maximum(mad, tol)
         rows = np.nonzero(ok)[0]
         out_med[rows, j] = list(med)

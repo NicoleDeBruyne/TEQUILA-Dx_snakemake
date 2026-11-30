@@ -6,37 +6,26 @@ import pandas as pd
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Apply final filtering thresholds to a variants tsv produced by "
-                    "_2A_compile_variants.py ({outprefix}_compiled_variants.tsv), and write "
-                    "the filtered result to a new tsv. Runs entirely off that already-"
-                    "annotated file -- no VCFs, BED, ANNOVAR, gnomAD, ClinVar, CADD, or "
-                    "SpliceAI resources needed, so re-filtering with new thresholds is fast.")
+        description="final variant filters on the 2A compiled table")
     parser.add_argument("--compiled-tsv", required=True,
-        help="Path to the {outprefix}_compiled_variants.tsv file written by _2A_compile_variants.py.")
+        help="compiled variants from 2A")
     parser.add_argument("--outfile", required=True,
-        help="Path to write the filtered tsv to.")
+        help="filtered tsv")
     parser.add_argument("--final-gnomadAF-threshold", type=float,
-        help="Only keep variants with gnomAD allele frequency <= threshold.")
+        help="keep gnomAD AF <= this")
     parser.add_argument("--final-CLNSIG-filter", nargs="+",
-        help="Remove variants with specified CLNSIG values (ex: Benign, Likely_benign, Benign/Likely_benign).")
+        help="drop these CLNSIG values, e.g. Benign Likely_benign")
     parser.add_argument("--final-CADD-phred-threshold", type=int,
-        help="Only keep variants with CADD phred score >= threshold (or SpliceAI score >= threshold, "
-             "if --final-SpliceAI-threshold is set, or CADD_PHRED missing/unscored).")
+        help="keep CADD phred >= this (or passing SpliceAI, or no CADD score)")
     parser.add_argument("--final-SpliceAI-threshold", type=float,
-        help="Only keep variants with SpliceAI score >= threshold (or CADD phred score >= threshold, "
-             "if --final-CADD-phred-threshold is set, or CADD_PHRED missing/unscored). A missing/"
-             "unscored SpliceAI value does NOT count as a pass on its own -- it only rescues a "
-             "variant when CADD is also missing, or when CADD is present but low and SpliceAI is "
-             "high.")
+        help="keep SpliceAI >= this (or passing CADD). a missing SpliceAI score doesn't pass by itself")
     parser.add_argument("--final-DP-threshold", type=int,
-        help="Only keep variants with depth (DP) >= threshold.")
+        help="keep DP >= this")
     parser.add_argument("--final-AF-threshold", type=float,
-        help="Only keep variants with allele frequency (AF/VAF) >= threshold.")
+        help="keep AF >= this")
     parser.add_argument('--keep-CLNSIG', nargs="+",
         default=['Pathogenic', 'Likely_pathogenic', 'Pathogenic/Likely_pathogenic'],
-        help='Keep variants with these CLNSIG values in the final output regardless of all other '
-             'filters. Default keeps all pathogenic variants: Pathogenic, Likely_pathogenic, '
-             'Pathogenic/Likely_pathogenic')
+        help="always keep these CLNSIG values, whatever the other filters say")
     return parser.parse_args()
 
 
@@ -149,9 +138,7 @@ def filter_variants(input_df, args):
 
 def main():
 
-    print("\n\n\n******************************************************************************************")
-    print("Filtering variants...")
-    print("******************************************************************************************\n")
+    print("2B: filtering variants")
 
     args = parse_args()
 

@@ -9,21 +9,23 @@ import shlex
 
 shell.prefix("set -euo pipefail;")
 
+# pipeline defaults
+configfile: os.path.join(workflow.basedir, "config", "config.yaml")
 
-# Load the run config
+
+# run config
 with open(config["run"]) as fh:
     run_cfg = yaml.safe_load(fh)
 
-# Load sample names
 SAMPLES = run_cfg["samples"]
 
-# Set output directory keys
+# anything set in the run config wins over config.yaml and the command line
 for _key, _val in run_cfg.items():
     if _key in ("samples", "output_dir"):
         continue
     config[_key] = _val
 
-# Set top-level output directory
+# output_dir can come from --config or the run config
 if not config.get("output_dir"):
     config["output_dir"] = run_cfg.get("output_dir", "")
 if not config.get("output_dir"):
@@ -33,12 +35,12 @@ if not config.get("output_dir"):
         "for the pipeline to know where to write its output layout."
     )
 
-# Default each sample's output directory if it wasn't set explicitly.
+# default sample output dirs
 for _sample, _entry in SAMPLES.items():
     if not _entry.get("outdir"):
         _entry["outdir"] = config["output_dir"] + "/samples/" + _sample + "/output"
 
-# Config keys that point at reference/resource files bundled with the pipeline
+# relative paths for these get resolved against the pipeline folder
 _BUNDLED_PATH_KEYS = [
     "genome", "annotation",
     "conda_env", "conda_env_compile_variants", "gnomad_base", "clinvar_vcf", "annovar_dir",
@@ -51,7 +53,6 @@ _BUNDLED_PATH_KEYS = [
 ]
 _URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
-# Set remote sentinels for gnomAD, ClinVar, etc. if necessary
 def _is_remote_sentinel(value):
     return isinstance(value, str) and value.strip().lower() == "remote"
 for _key in _BUNDLED_PATH_KEYS:
@@ -59,7 +60,7 @@ for _key in _BUNDLED_PATH_KEYS:
     if _val and not os.path.isabs(_val) and not _URL_RE.match(_val) and not _is_remote_sentinel(_val):
         config[_key] = os.path.join(workflow.basedir, _val)
 
-# If a resource's config value is "remote", download it from these public URLs instead of using a local/bundled path
+# used when gnomad_base / clinvar_vcf / cadd_script are set to "remote"
 _REMOTE_GNOMAD_BASE = "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/vcf/genomes"
 _REMOTE_GNOMAD_MITO_VCF = ("https://storage.googleapis.com/gcp-public-data--gnomad/release/3.1/"
                            "vcf/genomes/gnomad.genomes.v3.1.sites.chrM.vcf.bgz")
@@ -78,9 +79,8 @@ def _resolved_clinvar_vcf():
 def _cadd_use_local():
     return not _is_remote_sentinel(config["cadd_script"])
 
-# --- Sample/tissue/cohort/group bookkeeping ---------------------------------
-# Samples are organized into cohorts (config-defined, plus an implicit "cohort_all"),
-# and within a cohort into "groups" keyed by (cohort, bed file, sample_type) for group-level merge/analysis rules.
+# samples go into cohorts (cohort_all + any defined in the config), and each cohort is split into groups by
+# (cohort, bed, sample_type) for the group-level rules
 
 def _parse_tissues(raw):
     if isinstance(raw, list):
@@ -153,10 +153,8 @@ def group_tissues(group_id):
 def group_outdir(group_id):
     return (str(config['output_dir']) + '/' + str(GROUP_COHORT_ID[group_id]) + '/' + str(GROUP_BED_ID[group_id]) + '/output/sample_types/' + str(GROUP_SAMPLE_TYPE[group_id]) + '/output')
 
-# --- Cohort junction analysis settings ---------------
-# 8A always runs to compute raw metrics. 8B runs only when n >= cohort_jxn_zscore_n_threshold (default 10).
-# Small groups (10 <= n < 30) use modified z-score; larger groups (n >= 30) use beta-binomial
-# (auto-selected by sample count unless overridden by cohort_jxn_method).
+# cohort junction analysis: needs 10+ samples, modified z-score under 30 samples and beta-binomial at 30+
+# (unless cohort_jxn_method is set)
 
 def _cja_method_for_group(group_id):
     method = config.get("cohort_jxn_method", "auto")
@@ -198,8 +196,7 @@ def _cja_n_threshold(group_id):
         return config.get("cohort_jxn_beta_n_threshold", 30)
     return config.get("cohort_jxn_zscore_n_threshold", 10)
 
-# --- Cohort transcript analysis settings ---------------
-# Runs only for groups with at least cohort_jxn_beta_min_samples (default 30) samples, using beta-binomial/Dirichlet-multinomial tests.
+# cohort transcript analysis: only for groups with 30+ samples
 
 def _ctx_dir(cohort_id, bed_id, sample_type):
     return config["output_dir"] + "/" + str(cohort_id) + "/" + str(bed_id) + "/output/sample_types/" + str(sample_type) + "/output/cohort_transcript_analysis"
@@ -209,15 +206,13 @@ def _ctx_padj():
     return config.get("cohort_tx_padj_threshold", config["cohort_jxn_beta_padj_threshold"])
 
 
-# step 9 is always beta-binomial (isoforms) / Dirichlet-multinomial (isoform mix); the label names the thresholds
-# 9G actually uses
 def _ctx_thr_label(group_id):
     tvd = str(config.get("cohort_tx_tvd_threshold", 0.1))
     return "padj" + str(_ctx_padj()) + "_delta" + str(config["cohort_jxn_beta_delta_threshold"]) + "_tvd" + tvd
 
 
 def _ctx_filter_args(wc):
-    # isoforms have their own padj threshold (cohort_tx_padj_threshold); delta is shared with the junctions
+    # isoforms get their own padj cutoff, delta is shared with the junctions
     return ("--padj " + str(_ctx_padj()) + " --delta " + str(config["cohort_jxn_beta_delta_threshold"])
             + " --tvd " + str(config.get("cohort_tx_tvd_threshold", 0.1)))
 
@@ -258,8 +253,7 @@ def ctx_unavailable_reason(group_id):
 
 
 def mei_outputs():
-    """step 11 (MEI): each sample-type group's candidate table"""
-    return [group_outdir(g) + "/mei_analysis/" + str(GROUP_SAMPLE_TYPE[g]) + "_mei_candidates.tsv" for g in GROUPS]
+    return [group_outdir(g) + "/merged_mei_analysis/" + str(GROUP_SAMPLE_TYPE[g]) + "_mei_candidates.tsv" for g in GROUPS]
 
 
 def all_bed_groups():
@@ -284,7 +278,7 @@ def bed_outdir(cohort_id, bed_id):
 def _quoted(items):
     return [shlex.quote(str(x)) for x in items]
 
-# Nature palette in the order colours are handed out (same list as scripts/palette.py SELECT_ORDER)
+# same color order as SELECT_ORDER in scripts/palette.py
 _SELECT_ORDER = [
     "#c23637", "#009099", "#9d4588", "#c69528", "#3d892e", "#ea6302", "#0068a9",
     "#d95d5b", "#42b4b5", "#b271ab", "#e8c048", "#57aa3e", "#f48f3e", "#4c8fca",
@@ -294,8 +288,7 @@ _SELECT_ORDER = [
 ]
 
 def _auto_color(name, names, configured):
-    """Configured colour if any; otherwise the next SELECT_ORDER colour not used by a configured
-    name, handed out to the unconfigured names in sorted order."""
+    # use the configured color if there is one, otherwise hand out the next unused one
     if name in configured and configured[name]:
         return configured[name]
     used = {str(c).lower() for c in configured.values() if c}
@@ -329,7 +322,7 @@ def alias_map_args(samples):
 def sample_fraction_threshold(group_id, fraction):
     return ceil(len(GROUPS[group_id]) * fraction)
 
-# Pipeline stages are on by default; set config[<key>] = False to skip one.
+# stages are on unless set to False in the config
 def flag(key):
     return config.get(key, True)
 
@@ -354,8 +347,7 @@ def hpo_terms_tsv(sample):
 def hpo_obo_path():
     return config.get("hpo_obo") or os.path.join(workflow.basedir, "resources", "hpo_data", "hp.obo")
 
-# Builds the full list of target files for `rule all`,
-# i.e. every output the pipeline should produce given the enabled stages
+# everything rule all asks for, given which stages are on
 def all_outputs():
     outs = []
     for s in SAMPLES:
@@ -384,7 +376,7 @@ def all_outputs():
 
         if flag("phase_reads"):
             outs.append((str(od) + '/phased_reads/' + str(s) + '_phasing_summary.tsv'))
-            # WGS samples also get an RNA-only phasing run, checked against the WGS phase
+            # WGS samples also get phased from RNA alone to check against the WGS phasing
             if SAMPLES[s].get("wgs_vcf"):
                 outs.append((str(od) + '/phasing_vs_wgs/' + str(s) + '_phasing_vs_wgs_genes.tsv'))
 
@@ -409,13 +401,13 @@ def all_outputs():
             outs.append((str(od) + '/gene_quantification/' + str(s) + '_gene_assignment.tsv'))
 
     if flag("merge_results"):
-        # Hit outputs are made twice: "default" leaves out in-house 5ss_IR/3ss_IR calls, "with_ss_IR" keeps them
+        # hits are made twice, "default" without the in-house 5ss_IR/3ss_IR calls and "with_ss_IR" with them
         _jxn_filter_sets = ["default", "with_ss_IR"]
         for (cid, bid) in BED_GROUPS:
             bod = bed_outdir(cid, bid)
             for fs in _jxn_filter_sets:
                 outs.append((str(bod) + '/' + str(fs) + '/hits_upset_density.pdf'))
-            # Per-sample final reports (QC page + IGV-style hit pages) for each hit set
+            # per-sample reports for each hit set
             if flag("hit_reports"):
                 for fs in _jxn_filter_sets:
                     for s in bed_samples(cid, bid):
@@ -452,7 +444,7 @@ def all_outputs():
         outs.extend(mei_outputs())
 
     if flag("gene_quantification"):
-        # cohort-level per-gene CPTM / MOTR box plots (one PDF per gene, by sample type)
+        # per-gene CPTM / MOTR box plots
         for (cid, bid) in BED_GROUPS:
             for _m in ("count", "coverage", "assignment", "amalgam"):
                 outs.append(str(bed_outdir(cid, bid)) + "/cohort_qc/gene_quantification/by_" + _m)
@@ -518,7 +510,7 @@ rule all:
         all_outputs()
 
 
-# Rule definitions, split by pipeline stage and applied in roughly this order
+# rules, in roughly the order they run
 include: "rules/1_call_variants.smk"
 include: "rules/2_compile_variants.smk"
 include: "rules/3_phase_reads.smk"
