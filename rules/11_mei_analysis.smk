@@ -1,24 +1,37 @@
-# step 12 - mobile element insertions (MEIs). 12A, per sample: every insertion (CIGAR I) and soft clip of at least
+# step 11 - mobile element insertions (MEIs), separate from the rest of the pipeline (mei_analysis: true to run it).
+# 11A, per sample: every insertion (CIGAR I) and soft clip of at least
 # mei_min_len bases in the panel genes is aligned with minimap2 to the mobile-element consensus library
-# (mei_library, built by scripts/make_mei_library.py); those with >= mei_min_identity identity over >= mei_min_aln
-# bases are MEI reads, grouped into sites by breakpoint, kind and family. 12B, per sample type: sites that other
-# samples of the type also have are flagged (unique = False). Record-keeping columns (priming next to the alignment,
-# far-end poly(A), supplementary alignments) are kept for choosing filters later.
-# Uses the helpers of rule 11 (_softclip_genes_arg, softclip_group_samples, _group_id_from_ids).
+# (mei_library, built by setup.sh with scripts/make_mei_library.py); those with >= mei_min_identity identity over
+# >= mei_min_aln bases are MEI reads, grouped into sites by breakpoint, kind and family. 11B, per sample type: sites
+# that other
+# samples of the type also have are flagged (unique = False), and the candidates are the unique sites with enough
+# support (mei_min_reads, mei_min_fraction). Record-keeping columns (priming next to the alignment, far-end poly(A),
+# supplementary alignments) are kept for choosing filters later.
 
 
-rule _12A_find_mei_reads:
+def _mei_genes_arg(wc):
+    """mei_genes: only these panel genes ([] = every panel gene)"""
+    genes = config.get("mei_genes") or []
+    if isinstance(genes, str):
+        genes = [g for g in re.split(r"[,;\s]+", genes) if g]
+    return ("--genes " + " ".join(shlex.quote(str(g)) for g in genes)) if genes else ""
+
+
+def _mei_group_samples(wc):
+    return GROUPS[_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)]
+
+
+rule _11A_find_mei_reads:
     input:
         bam = lambda wc: SAMPLES[wc.sample]["bam"],
         bed = lambda wc: SAMPLES[wc.sample]["bed"],
-        library = lambda wc: (lambda p_: p_ if os.path.isabs(p_) else os.path.join(workflow.basedir, p_))(
-            config.get("mei_library", "resources/mei_consensus.fa")),
+        library = config["mei_library"],
     output:
         sites  = "{outdir}/mei_analysis/{sample}_mei_sites.tsv",
         reads  = "{outdir}/mei_analysis/{sample}_mei_reads.tsv",
         timing = "{outdir}/mei_analysis/{sample}_mei_timing.tsv",
     params:
-        genes_arg = _softclip_genes_arg,
+        genes_arg = _mei_genes_arg,
         min_len   = config.get("mei_min_len", 50),
         min_ident = config.get("mei_min_identity", 0.8),
         min_aln   = config.get("mei_min_aln", 50),
@@ -28,13 +41,13 @@ rule _12A_find_mei_reads:
         site_max  = config.get("mei_max_reads_per_site", 200),
         # the pipeline's conda env has minimap2 (as for phasing); minimap2_exec overrides
         minimap2  = config.get("minimap2_exec") or (str(config["conda_env"]) + "/bin/minimap2"),
-        script    = workflow.basedir + "/scripts/_12A_find_mei_reads.py",
+        script    = workflow.basedir + "/scripts/_11A_find_mei_reads.py",
     threads: 8
     resources:
         mem_mb  = lambda wc, attempt: attempt * 16384,
         runtime = config["time"],
     log:
-        "{outdir}/../logs/{sample}_12A_find_mei_reads.log"
+        "{outdir}/../logs/{sample}_11A_find_mei_reads.log"
     shell:
         """
         mkdir -p $(dirname {output.sites}) $(dirname {log})
@@ -68,10 +81,10 @@ _mei_group_dir = (config["output_dir"] + "/{cohort_id}/{bed_id}/output/sample_ty
                   "mei_analysis")
 
 
-rule _12B_merge_mei_sites:
+rule _11B_merge_mei_sites:
     input:
-        sites   = lambda wc: _mei_sample_files(softclip_group_samples(_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)), "sites"),
-        timings = lambda wc: _mei_sample_files(softclip_group_samples(_group_id_from_ids(wc.cohort_id, wc.bed_id, wc.sample_type)), "timing"),
+        sites   = lambda wc: _mei_sample_files(_mei_group_samples(wc), "sites"),
+        timings = lambda wc: _mei_sample_files(_mei_group_samples(wc), "timing"),
     output:
         sites   = _mei_group_dir + "/{sample_type}_mei_sites_all.tsv",
         summary = _mei_group_dir + "/{sample_type}_mei_summary.tsv",
@@ -83,13 +96,13 @@ rule _12B_merge_mei_sites:
         min_reads = config.get("mei_min_reads", 10),
         min_frac  = config.get("mei_min_fraction", 0.2),
         max_prim  = config.get("mei_max_priming_fraction", 1.0),
-        script   = workflow.basedir + "/scripts/_12B_merge_mei_sites.py",
+        script   = workflow.basedir + "/scripts/_11B_merge_mei_sites.py",
     threads: 1
     resources:
         mem_mb  = 4096,
         runtime = 30,
     log:
-        config["output_dir"] + "/{cohort_id}/{bed_id}/output/sample_types/{sample_type}/logs/{sample_type}_12B_merge_mei_sites.log"
+        config["output_dir"] + "/{cohort_id}/{bed_id}/output/sample_types/{sample_type}/logs/{sample_type}_11B_merge_mei_sites.log"
     shell:
         """
         mkdir -p $(dirname {log})

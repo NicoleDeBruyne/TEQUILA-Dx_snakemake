@@ -1,4 +1,4 @@
-# 12B - merge one sample type's mobile-element (MEI) sites (rule _12A) and drop the ones other samples also have.
+# 11B - merge one sample type's mobile-element (MEI) sites (rule _11A) and drop the ones other samples also have.
 #
 # Another sample "has" a site if it has at least --present-min-reads MEI reads of the same family within
 # --present-window bases of the breakpoint (any kind: an insertion and a clip of the same event can sit a few bases
@@ -28,7 +28,7 @@ def read_all(paths):
 
 
 def main():
-    p = argparse.ArgumentParser(description="Merge _12A MEI sites of one sample type and flag unique ones.")
+    p = argparse.ArgumentParser(description="Merge _11A MEI sites of one sample type and flag unique ones.")
     p.add_argument("--sites", nargs="+", required=True)
     p.add_argument("--timings", nargs="+", required=True)
     p.add_argument("--max-sample-fraction", type=float, default=0.0)

@@ -47,7 +47,7 @@ _BUNDLED_PATH_KEYS = [
     "gnomad_mito_vcf", "longcallr_bin",
     "nanots_model_unphased", "nanots_model_phased", "gtex_data_dir", "omim_file",
     "nanots_image", "clair3_rna_image", "deepvariant_image",
-    "spliceai_prescored_snv_vcf", "spliceai_prescored_indel_vcf", "hpo_obo", "softclip_alu_annotation",
+    "spliceai_prescored_snv_vcf", "spliceai_prescored_indel_vcf", "hpo_obo", "mei_library",
 ]
 _URL_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
 
@@ -257,21 +257,9 @@ def ctx_unavailable_reason(group_id):
             + " samples (this cohort has " + str(len(GROUPS[group_id])) + ")")
 
 
-def _softclip_tags():
-    """merge tags: 'test' for the softclip_samples list if set, otherwise one per sample-type group"""
-    if config.get("softclip_samples"):
-        return {"test": [str(s) for s in config["softclip_samples"]]}
-    return {str(GROUP_COHORT_ID[g]) + "_" + str(GROUP_BED_ID[g]) + "_" + str(GROUP_SAMPLE_TYPE[g]): GROUPS[g]
-            for g in GROUPS}
-
-
-def _softclip_merge_samples(tag):
-    return _softclip_tags()[tag]
-
-
-def softclip_outputs():
-    d = str(config["output_dir"]) + "/softclip_analysis/"
-    return [d + t + "_softclip_summary.tsv" for t in _softclip_tags()]
+def mei_outputs():
+    """step 11 (MEI): each sample-type group's candidate table"""
+    return [group_outdir(g) + "/mei_analysis/" + str(GROUP_SAMPLE_TYPE[g]) + "_mei_candidates.tsv" for g in GROUPS]
 
 
 def all_bed_groups():
@@ -460,8 +448,8 @@ def all_outputs():
         if ctx_enabled(gid):
             outs.extend(ctx_outputs(gid))
 
-    if flag("softclip_analysis"):
-        outs.extend(softclip_outputs())
+    if config.get("mei_analysis", False):  # step 11 (MEI) is off unless switched on
+        outs.extend(mei_outputs())
 
     if flag("gene_quantification"):
         # cohort-level per-gene CPTM / MOTR box plots (one PDF per gene, by sample type)
@@ -541,4 +529,4 @@ include: "rules/7_sample_gene_quantification.smk"
 include: "rules/8_cohort_junction_analysis.smk"
 include: "rules/9_cohort_transcript_analysis.smk"
 include: "rules/10_merge_results.smk"
-include: "rules/11_softclip_analysis.smk"
+include: "rules/11_mei_analysis.smk"

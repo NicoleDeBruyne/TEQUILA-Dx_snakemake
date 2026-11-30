@@ -12,8 +12,7 @@ junction_analysis: true
 cohort_junction_analysis: true
 cohort_transcript_analysis: true
 merge_results: true
-softclip_analysis: false   # step 11: recurrent soft-clip sites per sample (needs untrimmed reads)
-mei_analysis: false   # step 12: mobile element insertions (insertions and soft clips matching Alu/L1/SVA/HERV-K)
+mei_analysis: false   # step 11, separate from the rest: mobile element insertions (insertions and soft clips matching Alu/L1/SVA/HERV-K)
 qc: true
 gene_quantification: true
 hit_reports: true           # per-sample final report PDF + HTML review page (rule _10Q)
@@ -198,19 +197,10 @@ time: 1440    # 24 hours
 hit_report_top_n: 0          # top-ranked hit genes per sample; 0 = every hit
 hit_report_max_tier: 5       # leave out genes with a higher (weaker) tier
 hit_report_max_reads: 500    # reads drawn per alignment track (coverage always uses all reads)
-softclip_genes: []    # only analyse these panel genes; [] for every panel gene
-softclip_samples: []    # test run: only these samples, merged into <output_dir>/softclip_analysis/test_softclip_summary.tsv; [] for every sample
-softclip_min_clip: 100    # soft clips at least this long count; clips that look like oligo(dT) or TSO priming next to the alignment are dropped
-softclip_min_reads: 15    # a site needs at least this many clipped reads at the same base and side...
-softclip_min_fraction: 0.25    # ...making up at least this fraction of the reads covering that base
-softclip_min_identity: 0.75    # ...and whose clips share a sequence: median identity of the 50 clipped bases next to the breakpoint to the most typical clip
-softclip_present_min_reads: 2    # another sample "has" a site with at least this many clips at that base and side...
-softclip_present_fraction: 0.05    # ...making up at least this fraction of the reads covering it
-softclip_max_local_fraction: 0.5    # hits: at most this fraction of clipped reads may have the clip aligning nearby (< 100 kb, same chromosome) = unannotated junction/deletion, not an insertion; 1 = off
-softclip_sample_fraction: 0.01    # hits: fewer than this fraction of the other samples of the same type have the site
 
-# ---- step 12: mobile element insertions ----
-mei_library: resources/mei_consensus.fa   # consensus sequences, built by scripts/make_mei_library.py (Dfam)
+# ---- step 11: mobile element insertions (mei_analysis) ----
+mei_genes: []            # only analyse these panel genes; [] for every panel gene
+mei_library: resources/mei_consensus.fa   # consensus sequences, built by setup.sh (scripts/make_mei_library.py, Dfam)
 mei_min_len: 50          # insertions (CIGAR I) and soft clips at least this long are checked
 mei_min_identity: 0.8    # an MEI read: best alignment to the library at least this identical...
 mei_min_aln: 50          # ...over at least this many of the read's bases
@@ -218,9 +208,9 @@ mei_min_site_reads: 3        # align only breakpoints (mei_site_bin-bp bins) see
 mei_site_bin: 10
 mei_max_reads_per_site: 50   # reads aligned per bin at most; support is scaled back up (est_support)
 mei_priming_window: 50   # record (not filter) oligo(dT)/TSO priming within this many clip bases of the alignment
-mei_sample_fraction: 0   # 12B: unique = at most this fraction of the type's other samples have the site
+mei_sample_fraction: 0   # 11B: unique = at most this fraction of the type's other samples have the site
 mei_present_min_reads: 1 # another sample "has" a site with this many MEI reads of the family...
 mei_present_window: 20   # ...within this many bases of the breakpoint
-mei_min_reads: 10        # 12B candidates: unique sites with at least this many supporting reads...
+mei_min_reads: 10        # 11B candidates: unique sites with at least this many supporting reads...
 mei_min_fraction: 0.2    # ...making up at least this fraction of the reads at the site...
 mei_max_priming_fraction: 1.0  # ...and at most this fraction of them flagged as oligo(dT)/TSO priming (1 = off)

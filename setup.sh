@@ -730,5 +730,22 @@ REQEOF
 ) > "$AMALGAM_LOG" 2>&1 || error "AMALGAM step failed (see $AMALGAM_LOG)"
 
 ##############################################################################
+log "Mobile-element library for step 11 (Dfam consensus sequences)"
+##############################################################################
+# Alu, L1, SVA and HERV-K consensus sequences from the Dfam API (needs internet), used
+# by step 11 (mei_analysis) only. To refresh it, delete resources/mei_consensus.fa and rerun this script.
+MEI_LOG="$RESOURCES_DIR/.setup_logs/mei_library.log"
+(
+    MEI_LIB="$RESOURCES_DIR/mei_consensus.fa"
+    if [ -s "$MEI_LIB" ]; then
+        skip "$MEI_LIB"
+    else
+        echo "  Building $MEI_LIB from Dfam"
+        "$SCRIPT_DIR/envs/conda_env/bin/python" "$SCRIPT_DIR/scripts/make_mei_library.py" --out "$MEI_LIB"
+    fi
+) > "$MEI_LOG" 2>&1 || error "MEI library step failed (see $MEI_LOG)"
+cat "$MEI_LOG"
+
+##############################################################################
 log "Done. Review any MISSING sections above before running the pipeline."
 ##############################################################################

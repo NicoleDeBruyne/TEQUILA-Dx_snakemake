@@ -1,4 +1,4 @@
-# 12A - mobile element insertions (MEIs), per sample
+# 11A - mobile element insertions (MEIs), per sample
 #
 #   1. in panel genes, every primary read's inserted sequence of at least --min-len bases: insertions in the
 #      alignment (CIGAR I) and soft clips at either end
@@ -15,7 +15,6 @@
 
 import argparse
 from array import array
-import importlib.util
 import os
 import re
 import subprocess
@@ -27,16 +26,123 @@ import numpy as np
 import pandas as pd
 import pysam
 
-# the priming check and supplementary-alignment classes of step 11
-_spec = importlib.util.spec_from_file_location("s11a", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                                                     "_11A_find_softclip_sites.py"))
-s11a = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(s11a)
-
 SITE_COLS = ["sample", "gene", "chrom", "pos", "kind", "family", "subfamily", "orientation", "orientation_fraction",
              "element_start", "element_end", "element_length", "median_identity", "median_seq_len",
              "n_support", "est_support", "bin_reads", "depth", "support_fraction",
              "n_priming", "n_far_polyA", "n_unaligned", "n_local", "n_distal", "n_fwd_reads", "n_rev_reads"]
+
+
+
+# ---------- panel regions, oligo(dT)/TSO priming and supplementary-alignment classes ----------
+
+
+def load_regions(bed, genes):
+    """merged intervals per chrom, each tagged with the gene name(s) in it"""
+    by_chrom = defaultdict(list)
+    with open(bed) as fh:
+        for line in fh:
+            if not line.strip() or line.startswith(("#", "track", "browser")):
+                continue
+            f = line.rstrip("\n").split("\t")
+            if genes and f[3] not in genes:
+                continue
+            by_chrom[f[0]].append((int(f[1]), int(f[2]), f[3]))
+    regions = []
+    for chrom, ivs in by_chrom.items():
+        cur = None
+        for s, e, g in sorted(ivs):
+            if cur and s <= cur[2]:
+                cur[2] = max(cur[2], e)
+                if g not in cur[3]:
+                    cur[3].append(g)
+                continue
+            if cur:
+                regions.append((cur[0], cur[1], cur[2], ",".join(cur[3])))
+            cur = [chrom, s, e, [g]]
+        if cur:
+            regions.append((cur[0], cur[1], cur[2], ",".join(cur[3])))
+    return regions
+
+
+def _complement(s):
+    return s.translate(str.maketrans("ATCGatcg", "TAGCtagc"))
+
+
+def _variants_1mm(m):
+    """m with up to one substitution, deletion or insertion (nanopore reads aren't that clean)"""
+    b = "ATCG"
+    n = len(m)
+    return ([m[:i] + x + m[i + 1:] for i in range(n) for x in b if x != m[i]] +
+            [m[:i] + m[i + 1:] for i in range(1, n - 1)] +
+            [m[:i] + x + m[i:] for i in range(1, n) for x in b] + [m])
+
+
+def build_tso_patterns(nta, tso):
+    """In reference orientation a read is TSO + GGG + cDNA + poly(A), or the reverse complement of that, so the
+    TSO next to an alignment is either TSO + GGG at the end of a left clip, or CCC + revcomp(TSO) at the start of a
+    right clip. (The old classifier also tried the reversed-only and complemented-only TSO, which no read
+    contains; with one edit allowed those matched ordinary sequence such as ASPA's SVA clip, GGTACTG.)"""
+    cnta, rc = _complement(nta), _complement(tso)[::-1]
+    P = {"exact_fwd": tso + nta * 3, "exact_rcmp": cnta * 3 + rc}
+    lead = {s + nta * k for s in _variants_1mm(tso[-6:]) for k in range(2, 6)}
+    trail = {cnta * k + s for s in _variants_1mm(rc[:6]) for k in range(2, 6)}
+    P["lead"], P["trail"] = defaultdict(set), defaultdict(set)
+    for p in lead:
+        P["lead"][len(p)].add(p)
+    for p in trail:
+        P["trail"][len(p)].add(p)
+    # left clips are read outward from the alignment (reversed), so their patterns are reversed too
+    P["lead_out"] = defaultdict(set)
+    for p in lead:
+        P["lead_out"][len(p)].add(p[::-1])
+    # any exact 12-base piece of the TSO, in either orientation, anywhere in the window (chimeric and
+    # concatenated reads put a TSO in the "wrong" orientation inside clips; 12-mers essentially never occur by chance)
+    P["tso_kmers"] = {x[i:i + 12] for x in (tso, rc) for i in range(len(x) - 11)}
+    return P
+
+
+def is_priming(sc, left, P, max_offset):
+    """sc = the whole soft clip in read orientation; left = clip before the alignment. The adapter may start up to
+    max_offset bases from the alignment (the aligner often leaves a few read bases unaligned before it)"""
+    # read outward from the alignment, so the bases next to it come first
+    out = sc[::-1] if left else sc
+    for k in range(max_offset + 1):
+        # oligo(dT): 8 of 10 bases are A, or are T
+        frag = out[k:k + 10]
+        if len(frag) == 10 and (frag.count("A") >= 8 or frag.count("T") >= 8):
+            return True
+        # TSO: the end of the TSO (+ non-templated G's), up to one edit
+        for n, pats in (P["lead_out"] if left else P["trail"]).items():
+            if len(out) >= k + n and out[k:k + n] in pats:
+                return True
+    # TSO in either orientation anywhere in the window (read orientation; the window is the bases next to the
+    # alignment)
+    window = (sc[-(max_offset + 10):] if left else sc[:max_offset + 10])
+    if any(window[i:i + 12] in P["tso_kmers"] for i in range(len(window) - 11)):
+        return True
+    # the old classifier's TSO artifacts: the 6 bases right next to the alignment are a stretch of TSO + GGG
+    # (only at offset 0: a 6-mer anywhere in the first 10 bases would match genomic sequence too often)
+    if len(sc) >= 6:
+        anchor = sc[-6:] if left else sc[:6]
+        keys = ("exact_fwd",) if left else ("exact_rcmp",)
+        if any(anchor in P[k] for k in keys):
+            return True
+    return False
+
+
+LOCAL_BP = 100_000
+
+
+def sa_class(r, chrom, pos):
+    """where the clipped part of read r aligns, from minimap2's SA tag: unaligned (no SA), local (same chromosome,
+    within LOCAL_BP: an unannotated junction, deletion or duplication nearby) or distal (anywhere else)"""
+    if not r.has_tag("SA"):
+        return "unaligned"
+    for sa in str(r.get_tag("SA")).rstrip(";").split(";"):
+        f = sa.split(",")
+        if len(f) > 1 and f[0] == chrom and abs(int(f[1]) - pos) <= LOCAL_BP:
+            return "local"
+    return "distal"
 
 
 def parse_args():
@@ -167,9 +273,9 @@ def collect(a, regions, P):
                         rec.update(priming=False, sa="",
                                    far_polyA=far_polya(seq, a.polya_len) or far_polya(seq[::-1], a.polya_len))
                     else:
-                        rec.update(priming=s11a.is_priming(seq, left, P, adapter_offset),
+                        rec.update(priming=is_priming(seq, left, P, adapter_offset),
                                    far_polyA=far_polya(seq[::-1] if left else seq, a.polya_len),
-                                   sa=s11a.sa_class(r, chrom, pos))
+                                   sa=sa_class(r, chrom, pos))
                     recs.append(rec)
     for rec in recs:  # reads aligned from the bin, to scale capped bins' support back up
         rec["bin_aligned"] = taken[rec.pop("_key")]
@@ -255,8 +361,8 @@ def main():
     a = parse_args()
     t0 = time.time()
     timing = Counter()
-    regions = s11a.load_regions(a.bed, set(a.genes))
-    P = s11a.build_tso_patterns(a.nta_nuc, a.fwd_tso_seq)
+    regions = load_regions(a.bed, set(a.genes))
+    P = build_tso_patterns(a.nta_nuc, a.fwd_tso_seq)
     t = time.time()
     recs, depth_idx = collect(a, regions, P)
     timing["collect"] = time.time() - t
