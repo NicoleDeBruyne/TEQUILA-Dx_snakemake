@@ -11,20 +11,15 @@ from transcript_outliers import QC_PASS, call_outliers, load_sample_qc
 
 def parse_args():
     p = argparse.ArgumentParser(
-        description="Filter the transcript usage scores to outliers. An isoform is an outlier when it is "
-                    "significant (padj) and its usage lies at least --delta outside the range of "
-                    "the other samples. A gene's isoform mix is an outlier when it is significant (Dirichlet-"
-                    "multinomial padj) and its TVD to the nearest other sample (nearest_tvd) is at least --tvd. n_outlier_samples counts how many samples share the "
-                    "outlier (the same isoform, or the same gene for isoform-mix outliers); samples that failed 9F's "
-                    "sample QC are left out of that count. qc is pass/fail from 9F's sample QC. Alias-labelled copies "
-                    "of both outputs are written too.")
-    p.add_argument("--isoform-scores", required=True, help="<prefix>_transcript_usage_scores.tsv.gz from 9F.")
-    p.add_argument("--landscape-scores", required=True, help="<prefix>_gene_isoform_landscape_scores.tsv.gz from 9F.")
-    p.add_argument("--padj", type=float, default=0.05, help="Maximum padj (isoforms and isoform mix).")
-    p.add_argument("--delta", type=float, default=0.1, help="Minimum |delta_usage| for an isoform outlier.")
+        description="call isoform and isoform-mix outliers from the 9F scores. n_outlier_samples only "
+                    "counts samples that passed 9F's QC")
+    p.add_argument("--isoform-scores", required=True, help="isoform scores from 9F")
+    p.add_argument("--landscape-scores", required=True, help="isoform-mix scores from 9F")
+    p.add_argument("--padj", type=float, default=0.05, help="max padj for both")
+    p.add_argument("--delta", type=float, default=0.1, help="min |delta_usage| for an isoform outlier")
     p.add_argument("--tvd", type=float, default=0.1,
-                   help="Minimum TVD to the nearest other sample for a gene isoform-mix outlier (default 0.1).")
-    p.add_argument("--sample-qc", default=None, help="<prefix>_transcript_usage_sample_qc.tsv from 9F.")
+                   help="min TVD to the nearest other sample for an isoform-mix outlier")
+    p.add_argument("--sample-qc", default=None, help="sample QC from 9F")
     p.add_argument("--isoform-outfile", required=True)
     p.add_argument("--landscape-outfile", required=True)
     p.add_argument("--isoform-alias-outfile", required=True)
@@ -39,7 +34,7 @@ def main():
     land = pd.read_csv(args.landscape_scores, sep="\t")
 
     iso_out, land_out = call_outliers(iso, land, args.padj, args.delta, args.tvd)
-    # recurrence only counts QC-passing samples, otherwise one bad sample makes everything look recurrent
+    # only count QC-passing samples, or one bad sample makes everything look recurrent
     qc = load_sample_qc(args.sample_qc) if args.sample_qc and os.path.isfile(args.sample_qc) else {}
     iso_out = iso_out.assign(qc=iso_out["sample"].astype(str).map(qc).fillna(QC_PASS))
     land_out = land_out.assign(qc=land_out["sample"].astype(str).map(qc).fillna(QC_PASS))

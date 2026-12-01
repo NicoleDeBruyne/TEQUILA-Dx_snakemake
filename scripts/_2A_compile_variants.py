@@ -750,8 +750,8 @@ def _run_CADD_remote_prescored(df, outprefix, CADD_prescored_url, cache_dir, mas
         names=['CADD_Chrom', 'CADD_Pos', 'CADD_Ref', 'CADD_Alt', 'CADD_RawScore', 'CADD_PHRED'], dtype=str)
 
     if df_CADD.empty:
-        print('\nNo pre-scored CADD matches found for this variant set (SNVs only -- '
-              'any InDels are expected to miss). Filling CADD_PHRED with "." for all variants.\n')
+        print('\nNo pre-scored CADD matches found for this variant set (SNVs only, '
+              'indels are expected to miss). Filling CADD_PHRED with "." for all variants.\n')
         df['CADD_PHRED'] = '.'
         return df
 
@@ -812,7 +812,7 @@ def run_CADD(df, outprefix, cache_dir, CADD_script, CADD_data_dir,
                 traceback.print_exc()
                 df['CADD_PHRED'] = 'fail'
         else:
-            print('  No --CADD-prescored-url configured either -- '
+            print('  No --CADD-prescored-url configured either, '
                   'filling CADD_PHRED with "fail" for all variants and continuing.\n')
             df['CADD_PHRED'] = 'fail'
 
@@ -921,7 +921,7 @@ def _run_SpliceAI_live(df, outprefix, genome, gtf, SpliceAI_annotation, mask, th
     if shutil.which('spliceai') is None:
         raise FileNotFoundError(
             "'spliceai' executable not found on PATH. Check that spliceai is installed "
-            "in the active environment (e.g. `pip install spliceai`) -- see environment.yaml.")
+            "in the active environment (e.g. `pip install spliceai`), see environment.yaml")
 
     if gtf:
         annotation_arg = outprefix + '_spliceai_annotation.txt'
@@ -1008,9 +1008,7 @@ def run_SpliceAI(df, outprefix, genome, gtf, SpliceAI_annotation, snv_vcf, indel
 
 def main():
 
-    print("\n\n\n******************************************************************************************")
-    print("Compiling variants...")
-    print("******************************************************************************************\n")
+    print("2A: compiling variants")
 
     args = parse_args()
 

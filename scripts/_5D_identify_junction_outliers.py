@@ -61,9 +61,7 @@ def plot_volcano(df, outfile, padj_threshold, delta_PSI_threshold, n=0):
 
 def main():
 
-    print("\n\n\n******************************************************************************************")
-    print("Identifying splice junction outliers...")
-    print("******************************************************************************************\n")
+    print("5D: calling junction outliers")
 
     args = parse_args()
 

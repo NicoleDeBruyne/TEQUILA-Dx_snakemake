@@ -1,4 +1,4 @@
-# 9E - combine the per-sample AMALGAM transcript counts into transcript and gene matrices (all genes + panel only)
+# 9E - combine per-sample AMALGAM counts into transcript and gene matrices (all genes and panel only)
 
 import argparse
 import gzip
@@ -48,19 +48,17 @@ def load_targeted_genes(bed_path):
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Combine per-sample AMALGAM transcript quantification files into "
-                    "cohort-wide raw count matrices (genome-wide and BED-panel-filtered), "
-                    "written directly into by_amalgam/.")
+        description="combine AMALGAM counts into group count matrices")
     parser.add_argument('--infiles', required=True, nargs='+',
-        help="Every sample's <sample>_transcript_quantification.tsv in this group.")
+        help="each sample's transcript_quantification.tsv")
     parser.add_argument('--samples', required=True, nargs='+',
-        help="Sample name for each --infiles entry, same order/length.")
+        help="sample names, same order as --infiles")
     parser.add_argument('--outdir', required=True,
-        help="Directory to write output files into (by_amalgam/).")
+        help="by_amalgam/ output dir")
     parser.add_argument('--bed', required=True,
-        help="This group's BED panel (column 4 = target gene symbols).")
+        help="panel BED")
     parser.add_argument('--gtf', required=True,
-        help="Reference annotation GTF, for gene_id -> gene_name translation.")
+        help="GTF, for gene_id to gene_name")
     add_alias_map_arg(parser)
     args = parser.parse_args()
     if len(args.infiles) != len(args.samples):

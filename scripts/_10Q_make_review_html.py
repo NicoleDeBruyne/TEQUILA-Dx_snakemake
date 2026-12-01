@@ -365,8 +365,8 @@ function geneHead(g){
   ta.addEventListener("input", commit);
   const idx = D.genes.findIndex(x => x.gene === g.gene);
   const nav = el("div", {class: "nav"},
-    el("button", {text: "← Previous gene", onclick: () => step(-1)}),
-    el("button", {text: "Next gene →", onclick: () => step(1)}),
+    el("button", {text: "Previous gene", onclick: () => step(-1)}),
+    el("button", {text: "Next gene", onclick: () => step(1)}),
     el("span", {text: "Gene " + (idx + 1) + " of " + D.genes.length}));
   if (isCarried) head.append(el("div", {class: "carrynote",
     text: "* Review carried over from " + runLabel(r.run) + ". Change the status, notes or 'reviewed externally' to review it for this run."}));
@@ -463,7 +463,7 @@ fileIn.addEventListener("change", () => {
 // ---- export PDF: every page in report order, each gene with its status and notes, via the print dialog
 document.getElementById("btnPdf").addEventListener("click", () => {
   const pr = document.getElementById("print"); pr.replaceChildren();
-  const sum = el("div", {class: "pp"}, el("h2", {text: D.sample + LABEL + " — review (" + new Date().toISOString().slice(0, 10) + ")"}));
+  const sum = el("div", {class: "pp"}, el("h2", {text: D.sample + LABEL + " - review (" + new Date().toISOString().slice(0, 10) + ")"}));
   if (D.genes.some(g => carried(g.gene))) sum.append(el("p", {text: "* review carried over from an earlier run of the pipeline"}));
   const t = el("table", {class: "sum"});
   t.append(el("tr", {}, ...["Rank", "Gene", "Tier", "Status", "Reviewed externally", "Notes"].map(h => el("th", {text: h}))));

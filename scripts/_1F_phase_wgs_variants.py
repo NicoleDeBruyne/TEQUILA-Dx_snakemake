@@ -250,9 +250,7 @@ def write_output(wgs_path, outfile, wgs_sites, phase, stats):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Phasing WGS variants...")
-    print("******************************************************************************************\n")
+    print("1F: phasing WGS variants")
 
     args = parse_args()
     for path in (args.wgs_vcf, args.nanoTS_vcf):

@@ -16,18 +16,15 @@ warnings.filterwarnings('ignore', category=FutureWarning)
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description='Identifies splice junctions mapping to a user-defined gene region that '
-                    'show unusually high or low usage frequencies within a sample of interest '
-                    'relative to tissue-matched GTEx controls, using precomputed beta fits '
-                    '(see _5B1_fit_gtex_beta_distributions.py / _5B2_fit_novel_junction_beta_distributions.py).')
+        description="test a sample's junctions against the GTEx beta fits from 5B1/5B2")
     parser.add_argument('--jxn-info-file', required=True,
-        help='Path to TSV file with junction information for the region of interest.')
+        help="junction counts from 5A")
     parser.add_argument('--gtex-beta-fits', required=True,
-        help='Path to _5B1_fit_gtex_beta_distributions.py\'s (_5B1) output for this tissue.')
+        help="5B1 fits for this tissue")
     parser.add_argument('--novel-beta-fits', required=True,
-        help='Path to _5B2_fit_novel_junction_beta_distributions.py\'s (_5B2) output for this sample+tissue.')
+        help="5B2 fits for this sample and tissue")
     parser.add_argument('--outfile', required=True, type=str,
-        help='Output file to write merged junctions.')
+        help="tested junctions")
     parser.add_argument('--sample-coverage-threshold', type=int, default=20)
     parser.add_argument('--gtex-coverage-threshold', type=int, default=20)
     parser.add_argument('--PSI-rescale-factor', type=float, default=1e-3)
@@ -35,8 +32,7 @@ def parse_args():
     parser.add_argument('--phasing-threshold', type=float, default=0.8)
     parser.add_argument('--junction-to-gene-coverage-ratio', default=0, type=float)
     parser.add_argument('--min-jxn-reads', type=int, default=20,
-        help='Junctions absent from the GTEx matrix are tested only if the sample has at least this many bulk reads '
-             'on the junction (default 20).')
+        help="novel junctions (not in GTEx) need at least this many bulk reads to get tested")
     parser.add_argument('--annotation-file', type=str)
     parser.add_argument('--threads', type=int, default=1)
     return parser.parse_args()
@@ -410,9 +406,7 @@ def process_region(jxn_info_df_filtered, gtex_fits_filtered, region, sample_cove
 
 def main():
 
-    print("\n\n\n******************************************************************************************")
-    print("Testing splice junction usage against precomputed GTEx beta fits...")
-    print("******************************************************************************************\n")
+    print("5C: testing junctions against GTEx")
 
     args = parse_args()
 

@@ -11,11 +11,9 @@ def _num(df, col):
     return pd.to_numeric(df[col], errors="coerce")
 
 
-# two flavours: isoform outliers (usage shift + padj/z) and landscape outliers (TVD)
+# isoform outliers: padj and |delta_usage|. isoform-mix outliers: padj and TVD to the nearest other sample
 def call_outliers(iso, land, padj=0.05, delta=0.1, tvd=0.1):
-    """isoform outliers: padj and |delta_usage|; isoform-mix outliers: padj and TVD to the nearest other sample"""
     big_shift = _num(iso, "delta_usage").abs() >= delta
-    # isoform mix: TVD to the nearest other sample (column "nearest_tvd")
     big_tvd = _num(land, "nearest_tvd") >= tvd
     iso_out = iso[big_shift & (_num(iso, "padj") <= padj)].sort_values(["sample", "padj", "gene"])
     land_out = land[big_tvd & (_num(land, "padj") <= padj)].sort_values(["sample", "padj", "gene"])

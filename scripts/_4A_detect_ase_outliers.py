@@ -70,9 +70,7 @@ def plot_volcano(df, outprefix, padj_threshold, minor_haplotype_frequency_thresh
 
 def main():
 
-    print("\n\n\n******************************************************************************************")
-    print("Detecting ASE outliers...")
-    print("******************************************************************************************\n")
+    print("4A: detecting ASE outliers")
 
     args = parse_args()
 

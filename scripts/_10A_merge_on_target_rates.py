@@ -15,15 +15,15 @@ use_fonts()
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description="Merge per-sample on-target TSVs and plot mapping/on-target rates across a cohort")
+    parser = argparse.ArgumentParser(description="merge per-sample on-target rates and plot mapping and on-target rates")
     parser.add_argument("--infiles", nargs="+", required=True,
-        help="Every sample's {sample}_on_target.tsv, in the desired plot order")
+        help="each sample's on_target.tsv, in plot order")
     parser.add_argument("--groups", nargs="*", default=[],
-        help="Optional per-sample group/sample_type label (same order as --infiles) for bar coloring")
+        help="sample type for each sample, same order as --infiles")
     parser.add_argument("--colors", nargs="*", default=[],
-        help="Optional per-sample hex colour (same order as --infiles), from the sample type")
+        help="hex color for each sample, same order as --infiles")
     parser.add_argument("--outprefix", required=True,
-        help="Prefix for output files: <outprefix>_on_target_rates.tsv, _mapping_rates.pdf, _on_target_rates.pdf")
+        help="output prefix")
     parser.add_argument('--title')
     add_alias_map_arg(parser)
     return parser.parse_args()

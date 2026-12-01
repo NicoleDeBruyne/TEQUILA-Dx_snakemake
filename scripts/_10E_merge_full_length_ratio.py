@@ -23,20 +23,17 @@ rcParams['pdf.fonttype'] = 42
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Merge per-sample full-length-ratio TSVs into a cohort's avgFLR matrices + heatmap")
+        description="merge per-sample full-length ratios into group matrices and a heatmap")
     parser.add_argument("--infiles", nargs="+", required=True,
-        help="Every sample's {sample}_full_length_ratio.tsv, in the desired plot order")
+        help="each sample's full_length_ratio.tsv, in plot order")
     parser.add_argument("--sample-types", nargs="*", default=[],
-        help="Optional per-sample sample_type label (same order as --infiles), for boxplot/bar coloring")
+        help="sample type for each sample, same order as --infiles")
     parser.add_argument("--colors", nargs="*", default=[],
-        help="Optional per-sample pre-resolved hex color (same order/length as --sample-types -- same "
-             "colors _10C2_validate_sample_types uses, resolved by the calling rule via the Snakefile's "
-             "sample_type_color(), not recomputed here)")
-    parser.add_argument("--outprefix", required=True, help="Prefix for all output files.")
-    parser.add_argument("--title", default="Full-length transcript coverage ratio (FLR)", help="Plot title prefix.")
+        help="hex color for each sample, same order as --sample-types (set by the rule)")
+    parser.add_argument("--outprefix", required=True, help="output prefix")
+    parser.add_argument("--title", default="Full-length transcript coverage ratio (FLR)", help="plot title")
     parser.add_argument("--min-reads", type=int, default=100,
-        help="Genes whose median (across samples) read count is below this are split into their own "
-             "low-confidence heatmap instead of the main one. Default: 100")
+        help="genes with a median read count below this go in a separate low-confidence heatmap")
     add_alias_map_arg(parser)
     return parser.parse_args()
 

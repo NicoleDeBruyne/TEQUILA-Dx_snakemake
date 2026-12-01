@@ -11,18 +11,11 @@ from motr import add_motr_args, compute_size_factors
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="CPTM/MOTR normalization and per-gene boxplots for the "
-                    "AMALGAM gene expression matrix -- the same outputs the other three "
-                    "quantification methods produce. Expects a symbol-keyed, BED-panel-filtered "
-                    "raw count matrix (gene_amalgam_matrix_raw.tsv from _9E_amalgam_aggregate_matrices.py).")
+        description="CPTM and MOTR versions of the AMALGAM panel gene matrix from 9E")
     parser.add_argument('--raw-matrix', required=True,
-        help="by_amalgam/gene_amalgam_matrix_raw.tsv from _9E_amalgam_aggregate_matrices.py "
-             "(raw counts, gene-symbol-keyed, BED-panel genes only).")
+        help="gene_amalgam_matrix_raw.tsv from 9E")
     parser.add_argument('--outprefix', required=True,
-        help="Prefix for output files: <outprefix>_matrix_cptm.tsv, "
-             "<outprefix>_matrix_motr.tsv, and "
-             "<outdir>/<gene>_cptm.pdf + <outdir>/<gene>_motr.pdf per targeted-panel gene "
-             "(gene PDFs are written next to the matrix, not under the prefix's basename)")
+        help="output prefix for the cptm and motr matrices")
     parser.add_argument('--title')
     add_motr_args(parser)
     add_alias_map_arg(parser)

@@ -20,27 +20,22 @@ HPO_RE = re.compile(r"^HP:\d{7}$")
 
 def parse_args():
     p = argparse.ArgumentParser(
-        description="Rank the panel genes for one sample by how well the published literature links them to the "
-                    "sample's HPO terms, using the AMELIE gene-list API. Only HPO IDs and gene symbols are sent; "
-                    "the submission is labelled with a random ID, not the sample name. Panels larger than AMELIE's "
-                    "limit are sent in batches and the genes are ranked together by their AMELIE score. If AMELIE "
-                    "cannot be reached, every gene is written with status 'error' and the script still exits "
-                    "successfully.")
+        description="rank panel genes against the sample's HPO terms with AMELIE. only HPO IDs and gene "
+                    "symbols get sent, under a random ID. if AMELIE is down, genes get status 'error'")
     p.add_argument("--sample", required=True)
     p.add_argument("--hpo", required=True,
-        help="Semicolon-separated HPO terms: IDs (HP:0000000), term names, or a mix. Names are matched "
-             "case-insensitively against HPO term names and exact synonyms in --hpo-obo.")
-    p.add_argument("--hpo-obo", default=None, help="HPO ontology (hp.obo); needed to resolve term names.")
+        help="HPO IDs or term names, separated by ';'")
+    p.add_argument("--hpo-obo", default=None, help="hp.obo, needed for term names")
     p.add_argument("--terms-outfile", required=True,
-        help="Writes each input term with its resolved HPO ID and name, and how it was matched.")
-    p.add_argument("--bed", required=True, help="Panel BED; column 4 is the gene symbol.")
+        help="each input term and the HPO ID it matched")
+    p.add_argument("--bed", required=True, help="panel BED")
     p.add_argument("--outfile", required=True)
     p.add_argument("--url", default=AMELIE_URL)
-    p.add_argument("--timeout", type=int, default=600, help="Seconds to wait for each AMELIE request.")
+    p.add_argument("--timeout", type=int, default=600, help="seconds per request")
     p.add_argument("--retries", type=int, default=3)
-    p.add_argument("--n-pmids", type=int, default=3, help="Supporting PMIDs to keep per gene.")
+    p.add_argument("--n-pmids", type=int, default=3, help="PMIDs to keep per gene")
     p.add_argument("--batch-size", type=int, default=MAX_GENES,
-        help=f"Genes per AMELIE request (at most {MAX_GENES}).")
+        help=f"genes per request (max {MAX_GENES})")
     return p.parse_args()
 
 
@@ -235,9 +230,7 @@ def to_table(sample, genes, data, n_pmids):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Ranking panel genes with AMELIE...")
-    print("******************************************************************************************\n")
+    print("6E: ranking panel genes with AMELIE")
     args = parse_args()
     genes = load_panel_genes(args.bed)
     obo = None

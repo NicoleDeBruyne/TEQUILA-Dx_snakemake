@@ -3,33 +3,22 @@
 import argparse
 
 import pandas as pd
-import matplotlib
-matplotlib.use("Agg")
-from matplotlib import rcParams
 
 from sample_alias import add_alias_map_arg, parse_alias_map, resolve_all
 from motr import add_motr_args, compute_size_factors
-rcParams['pdf.fonttype'] = 42
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description='Merge per-sample splice-site-assignment gene TSVs into a cohort matrix + boxplots')
+        description="merge per-sample gene assignment counts into group matrices")
     parser.add_argument("--infiles", nargs="+", required=True,
-        help="Every sample's {sample}_gene_assignment.tsv, in the desired column order")
+        help="each sample's gene_assignment.tsv, in column order")
     parser.add_argument("--stats-infiles", nargs="+", required=True,
-        help="Every sample's {sample}_read_outcomes.tsv, same order as --infiles")
+        help="each sample's read_outcomes.tsv, same order as --infiles")
     parser.add_argument(
         "--outprefix",
         required=True,
-        help="Prefix for output files: <outprefix>_matrix_cptm.tsv (targeted-panel CPTM), "
-             "<outprefix>_matrix_motr.tsv (targeted-panel MOTR -- median-of-target-ratios, "
-             "DESeq2-style size-factor normalization), "
-             "<outprefix>_matrix_raw.tsv (targeted-panel raw counts), "
-             "<outprefix>_matrix_raw_all_genes.tsv (every gene with >=1 assigned read cohort-wide), "
-             "and "
-             "<outdir>/<gene>_cptm.pdf + <outdir>/<gene>_motr.pdf per targeted-panel gene "
-             "(gene PDFs are written next to the matrix, not under the prefix's basename)")
+        help="output prefix for the cptm, motr and raw matrices")
     parser.add_argument('--title')
     add_motr_args(parser)
     add_alias_map_arg(parser)

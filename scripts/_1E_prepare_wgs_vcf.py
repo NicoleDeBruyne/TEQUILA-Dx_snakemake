@@ -15,20 +15,19 @@ HEADER_CONTIG = re.compile(r"^##contig=<(.*)>$")
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Validate and normalize a single-sample WGS VCF against the pipeline genome, then "
-                    "restrict it to the panel genes plus flanking sequence.")
+        description="check and normalize a WGS VCF, then cut it down to the panel genes")
     parser.add_argument("--vcf", required=True,
-        help="Input WGS VCF (vcf, vcf.gz or bcf). Must contain exactly one sample.")
+        help="WGS VCF (vcf, vcf.gz or bcf), one sample only")
     parser.add_argument("--genome", required=True,
-        help="Genome FASTA used by the rest of the pipeline. A .fai index must exist next to it.")
+        help="pipeline genome FASTA (needs a .fai)")
     parser.add_argument("--bed", required=True,
-        help="Panel BED with one gene region per row (chrom, start, end, gene).")
+        help="panel BED")
     parser.add_argument("--padding", type=int, default=10000,
-        help="Bases added to each side of every panel gene region.")
+        help="bp added to each side of each gene")
     parser.add_argument("--norm-vcf", required=True,
-        help="Output path for the whole-genome normalized VCF (.vcf.gz).")
+        help="normalized whole-genome VCF (.vcf.gz)")
     parser.add_argument("--panel-vcf", required=True,
-        help="Output path for the panel-restricted normalized VCF (.vcf.gz).")
+        help="normalized panel VCF (.vcf.gz)")
     return parser.parse_args()
 
 
@@ -65,7 +64,7 @@ def read_header(vcf):
         m = HEADER_CONTIG.match(line)
         if not m:
             continue
-        # contig lines look like ##contig=<ID=chr1,length=248956422,assembly=...>, just grab the key=value bits
+        # ##contig=<ID=chr1,length=...>, just grab the key=value bits
         attrs = dict(kv.split("=", 1) for kv in re.findall(r"[A-Za-z_]+=[^,>]+", m.group(1)))
         if "ID" in attrs and "length" in attrs:
             lengths[attrs["ID"]] = int(attrs["length"])
@@ -171,9 +170,7 @@ def panel_intervals(bed, padding, fai):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Preparing WGS VCF...")
-    print("******************************************************************************************\n")
+    print("1E: preparing WGS VCF")
 
     args = parse_args()
     # basic checks on the input before anything slow
@@ -208,7 +205,7 @@ def main():
     # intermediate files go in a temp dir next to the output and clean themselves up
     with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(args.norm_vcf))) as tmp:
         order = {c: i for i, c in enumerate(fai)}
-        # keep contigs in FASTA order, bcftools sort follows the header order so this keeps everything consistent
+        # keep contigs in FASTA order (bcftools sort follows the header order)
         kept = sorted(mapping, key=lambda c: order[mapping[c]])
         keep_bed = os.path.join(tmp, "genome_contigs.bed")
         # whole-contig intervals, so -T below basically means 'only these contigs'
@@ -216,8 +213,8 @@ def main():
         with open(os.path.join(tmp, "rename_chrs.txt"), "w") as fh:
             fh.writelines(f"{c}\t{mapping[c]}\n" for c in kept)
 
-        # genome contig lines replace the originals; dropped contigs stay declared so bcftools can read
-        # their records before -T filters them out
+        # swap in the genome's contig lines. dropped contigs stay declared so bcftools can still read
+        # them before -T filters them out
         header = [l for l in header_lines if not l.startswith("##contig=")]
         defined = {m.group(1) for m in (re.match(r"^##FILTER=<ID=([^,>]+)", l) for l in header) if m}
         extra = [f'##FILTER=<ID={f},Description="{f}">' for f in sorted(filters - defined)]

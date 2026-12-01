@@ -162,9 +162,7 @@ def compare_reads(sample, first_map, second_map):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Checking read phasing against WGS...")
-    print("******************************************************************************************\n")
+    print("3C: checking read phasing against WGS")
     args = parse_args()
 
     hets = load_wgs_hets(args.wgs_vcf)

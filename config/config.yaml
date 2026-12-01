@@ -12,10 +12,10 @@ junction_analysis: true
 cohort_junction_analysis: true
 cohort_transcript_analysis: true
 merge_results: true
+mei_analysis: false   # step 11, mobile element insertions
 qc: true
 gene_quantification: true
 hit_reports: true           # per-sample final report PDF + HTML review page (rule _10Q)
-mei_analysis: false   # step 11, mobile element insertions, does not run by default
 
 # Path to envs created by setup.sh
 conda_env: "envs/conda_env"
@@ -201,7 +201,7 @@ hit_report_max_reads: 500    # reads drawn per alignment track (coverage always 
 # step 11: mobile element insertions
 mei_genes: []            # only these panel genes ([] = all)
 mei_library: resources/mei_consensus.fa   # built by setup.sh from Dfam
-mei_min_len: 50          # insertions (CIGAR I) and soft clips at least this long are checked
+mei_min_len: 100         # insertions (CIGAR I) and soft clips at least this long are checked
 mei_min_identity: 0.8    # an MEI read: best alignment to the library at least this identical...
 mei_min_aln: 50          # ...over at least this many of the read's bases
 mei_min_site_reads: 3    # 11A: keep an event only if this many reads have an event within...

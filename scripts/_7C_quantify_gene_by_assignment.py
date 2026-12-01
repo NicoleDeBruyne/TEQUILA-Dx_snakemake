@@ -12,23 +12,19 @@ from gtf_utils import get_attr, strip_version
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description='Assign one sample\'s reads to the GTF gene each shares the most annotated splice '
-                     'sites with, and compute that sample\'s raw counts + CPTM for its BED-panel genes')
+        description="assign reads to the gene they share the most splice sites with, then count panel genes")
     parser.add_argument("--sample", required=True)
     parser.add_argument("--bam", required=True)
     parser.add_argument(
         "--bed",
         required=True,
-        help="BED file for this sample's panel. One row per gene (chrom, start, end, gene, ...); "
-             "column 4 is the gene symbol. Only used to pick the CPTM subset -- reads are assigned "
-             "against every gene in --gtf.")
+        help="panel BED, only picks which genes get reported (reads are assigned against the whole GTF)")
     parser.add_argument(
         "--gtf",
         required=True,
-        help="GTF/GTF.gz annotation. Every gene in this file (not just BED-panel genes) is a candidate "
-             "assignment target.")
-    parser.add_argument("--outfile", required=True, help="Per-gene raw_count/cptm TSV.")
-    parser.add_argument("--stats-outfile", required=True, help="One-row assignment-outcome stats TSV.")
+        help="GTF, every gene in it is a possible assignment")
+    parser.add_argument("--outfile", required=True, help="per-gene raw_count and cptm")
+    parser.add_argument("--stats-outfile", required=True, help="assignment stats")
     return parser.parse_args()
 
 

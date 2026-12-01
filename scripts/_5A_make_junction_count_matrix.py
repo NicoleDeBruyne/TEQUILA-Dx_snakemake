@@ -74,9 +74,7 @@ def extract_all_splice_junctions(bamfile):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Extracting all splice junctions from BAM file...")
-    print("******************************************************************************************\n")
+    print("5A: pulling all junctions from the BAM")
 
     args = parse_args()
 

@@ -13,16 +13,11 @@ from common import compute_rescaled_psi_column
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Fit a beta distribution to every junction in a GTEx tissue's raw junction "
-                    "count matrix, genome-wide, once -- reused across every sample that queries "
-                    "this tissue with the same thresholds.")
+        description="beta fits for every junction in a GTEx tissue, done once per tissue")
     parser.add_argument('--gtexfile', required=True,
-        help="Path to the raw per-GTEx-sample splice junction count matrix for one tissue.")
+        help="GTEx junction count matrix for one tissue")
     parser.add_argument('--bed-files', required=True, nargs='+',
-        help="One or more BED panel files (the union across every sample in the run). Only "
-             "junctions overlapping at least one of these get the expensive beta.fit() call; "
-             "coverage/PSI are still computed genome-wide first, so this only skips fitting "
-             "junctions no sample in this run could ever query.")
+        help="panel BEDs for the run. only junctions in them get fit (fitting is the slow part)")
     parser.add_argument('--outfile', required=True, type=str)
     parser.add_argument('--gtex-coverage-threshold', type=int, default=20)
     parser.add_argument('--PSI-rescale-factor', type=float, default=1e-3)
@@ -122,9 +117,7 @@ def _fit_chunk(rows, tol, n_threshold):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Fitting beta distributions on GTEx reference junctions (genome-wide, once per tissue)...")
-    print("******************************************************************************************\n")
+    print("5B1: fitting GTEx beta distributions")
 
     args = parse_args()
 

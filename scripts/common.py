@@ -1,4 +1,4 @@
-# small bits that used to be duplicated across scripts
+# small helpers shared by the scripts
 
 import io
 from typing import List

@@ -32,10 +32,8 @@ def compute_size_factors(raw_df, max_zero_fraction=0.25):
     excluded = zero_fraction >= max_zero_fraction
     if excluded.any():
         for sample in raw_df.columns[excluded]:
-            print(f"WARNING: sample '{sample}' had a zero count for "
-                  f"{zero_fraction[sample]:.1%} of the {n_genes} targeted-panel gene(s) "
-                  f"(>= {max_zero_fraction:.0%} threshold) -- excluding this sample from MOTR "
-                  f"entirely (its MOTR values will be blank/NaN for every gene).")
+            print(f"WARNING: {sample} has zero counts for {zero_fraction[sample]:.1%} of the {n_genes} panel genes "
+                  f"(threshold {max_zero_fraction:.0%}), leaving it out of MOTR")
         size_factors = size_factors.where(~excluded, np.nan)
 
     return size_factors

@@ -19,14 +19,14 @@ _BLACK = dict(color="black", linewidth=0.9)
 
 
 def parse_args():
-    p = argparse.ArgumentParser(description="Per-gene CPTM / MOTR box plots by sample type, one PDF per gene.")
+    p = argparse.ArgumentParser(description="per-gene CPTM and MOTR boxplots by sample type, one PDF per gene")
     p.add_argument("--cptm", nargs="+", required=True, metavar="SAMPLE_TYPE:PATH",
-                   help="Each sample type's CPTM matrix (gene x sample).")
+                   help="CPTM matrix for each sample type")
     p.add_argument("--motr", nargs="+", required=True, metavar="SAMPLE_TYPE:PATH",
-                   help="Each sample type's MOTR matrix (gene x sample), same sample types.")
+                   help="MOTR matrix for each sample type")
     p.add_argument("--colors", nargs="*", default=[], metavar="SAMPLE_TYPE:COLOR",
-                   help="Each sample type's colour.")
-    p.add_argument("--metric-label", default="", help="Quantification method, for titles (e.g. 'read count').")
+                   help="color for each sample type")
+    p.add_argument("--metric-label", default="", help="quantification method, for titles")
     p.add_argument("--outdir", required=True)
     return p.parse_args()
 

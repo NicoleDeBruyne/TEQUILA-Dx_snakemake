@@ -143,9 +143,7 @@ def process_region(sample_id, gene, region, bamfile, report_outdir, hap1file=Non
 
 def main():
 
-    print("\n\n\n******************************************************************************************")
-    print("Getting splice junction counts...")
-    print("******************************************************************************************\n")
+    print("5A: getting junction counts")
 
     args = parse_args()
 

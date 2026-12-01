@@ -25,7 +25,7 @@ rule _11A_find_mei_reads:
         timing = "{outdir}/mei_analysis/{sample}_mei_timing.tsv",
     params:
         genes_arg   = _mei_genes_arg,
-        min_len     = config.get("mei_min_len", 50),
+        min_len     = config.get("mei_min_len", 100),
         site_min    = config.get("mei_min_site_reads", 3),
         site_window = config.get("mei_site_window", 5),
         adapter     = config.get("mei_adapter_seq", "AAGCAGTGGTATCAACGCAGAGTAC"),

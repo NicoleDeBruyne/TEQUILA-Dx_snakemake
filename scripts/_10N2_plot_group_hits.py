@@ -1,4 +1,4 @@
-# 10N2 - stacked bars of hit genes per sample, coloured by evidence type
+# 10N2 - stacked bars of hit genes per sample, colored by evidence type
 
 import argparse
 import os, pandas as pd, matplotlib.pyplot as plt
@@ -14,7 +14,7 @@ rcParams['pdf.fonttype'] = 42
 
 def parse_args():
 
-    parser = argparse.ArgumentParser(description="Plot clustermaps for feature counts")
+    parser = argparse.ArgumentParser(description="stacked bar plots of hit genes per sample")
     parser.add_argument("--infile", required=True, help="Input file containing candidate genes. Expected columns: \
                                     sample, gene, variant, pathogenic_variant, ASE, outlier_junction, and optionally max_AMELIE_score and AMELIE_rank")
     parser.add_argument("--outdir", required=True, help="Output directory")

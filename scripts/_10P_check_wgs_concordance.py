@@ -16,25 +16,24 @@ use_fonts()
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Check that each sample's RNA-seq comes from the same person as its WGS. High-confidence "
-                    "NanoTS SNVs from every sample are compared with every WGS VCF in the cohort; the score is "
-                    "the fraction of a sample's NanoTS SNVs whose alt allele is also present in the WGS VCF.")
-    parser.add_argument("--samples", nargs="+", required=True, help="All samples on the panel.")
+        description="check each RNA sample matches its WGS. score = fraction of the sample's good NanoTS SNVs "
+                    "whose alt allele is in the WGS")
+    parser.add_argument("--samples", nargs="+", required=True, help="all samples on the panel")
     parser.add_argument("--nanoTS-vcfs", nargs="+", required=True,
-        help="Normalized NanoTS VCFs, in the same order as --samples.")
-    parser.add_argument("--wgs-samples", nargs="+", required=True, help="Samples that have WGS.")
+        help="NanoTS VCFs, same order as --samples")
+    parser.add_argument("--wgs-samples", nargs="+", required=True, help="samples with WGS")
     parser.add_argument("--wgs-vcfs", nargs="+", required=True,
-        help="Panel-restricted WGS VCFs from _1E_prepare_wgs_vcf.py, in the same order as --wgs-samples.")
-    parser.add_argument("--bed", required=True, help="Panel BED (chrom, start, end, gene).")
+        help="panel WGS VCFs from 1E, same order as --wgs-samples")
+    parser.add_argument("--bed", required=True, help="panel BED")
     parser.add_argument("--min-dp", type=int, default=20,
-        help="Minimum NanoTS depth (DP) for an SNV to count as high-confidence.")
+        help="min NanoTS DP for an SNV to count")
     parser.add_argument("--min-sites", type=int, default=20,
-        help="Samples with fewer high-confidence NanoTS SNVs than this are flagged too_few_sites.")
+        help="fewer SNVs than this gets flagged too_few_sites")
     parser.add_argument("--threshold", type=float, default=0.8,
-        help="Concordance with the sample's own WGS below this is flagged low; a sample without WGS whose best "
-             "match reaches this is flagged matches_other_wgs.")
+        help="below this vs its own WGS is flagged low. no-WGS samples above this vs another WGS get "
+             "flagged matches_other_wgs")
     parser.add_argument("--outprefix", required=True,
-        help="Output prefix for _matrix.tsv, _summary.tsv and _heatmap.pdf.")
+        help="prefix for the matrix, summary and heatmap")
     return parser.parse_args()
 
 
@@ -159,9 +158,7 @@ def plot_heatmap(scores, outfile):
 
 
 def main():
-    print("\n\n\n******************************************************************************************")
-    print("Checking RNA vs WGS concordance...")
-    print("******************************************************************************************\n")
+    print("10P: checking RNA vs WGS concordance")
 
     args = parse_args()
     if len(args.samples) != len(args.nanoTS_vcfs):

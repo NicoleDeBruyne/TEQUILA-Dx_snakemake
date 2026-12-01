@@ -9,22 +9,18 @@ from motr import add_motr_args, compute_size_factors
 
 
 def parse_args():
-    parser = argparse.ArgumentParser(description='Merge per-sample gene count/coverage TSVs into a cohort matrix + boxplots')
+    parser = argparse.ArgumentParser(description="merge per-sample gene counts or coverage into group matrices")
     parser.add_argument("--infiles", nargs="+", required=True,
-        help="Every sample's {sample}_gene_count.tsv or {sample}_gene_coverage.tsv, in the desired column order")
+        help="each sample's gene_count.tsv or gene_coverage.tsv, in column order")
     parser.add_argument(
         "--metric",
         required=True,
         choices=["count", "coverage"],
-        help="Must match the --metric the per-sample TSVs were generated with -- picks the raw-value "
-             "column name (raw_count vs raw_coverage) and the boxplot axis label.")
+        help="same --metric the per-sample files were made with")
     parser.add_argument(
         "--outprefix",
         required=True,
-        help="Prefix for output files: <outprefix>_matrix_cptm.tsv, <outprefix>_matrix_motr.tsv, "
-             "<outprefix>_matrix_raw.tsv, "
-             "and <outdir>/<gene>_cptm.pdf + <outdir>/<gene>_motr.pdf per gene (gene PDFs are written "
-             "next to the matrix, not under the prefix's basename)")
+        help="output prefix for the cptm, motr and raw matrices")
     parser.add_argument('--title')
     add_motr_args(parser)
     add_alias_map_arg(parser)

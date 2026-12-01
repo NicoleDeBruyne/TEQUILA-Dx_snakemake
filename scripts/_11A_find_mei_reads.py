@@ -1,9 +1,9 @@
 # 11A - find reads carrying mobile element sequence (soft clips and insertions) in one sample
 #
-# events are soft clips and insertions >= min-len in the panel genes. an event only goes on if 3+ reads have
-# an event within +/- 5 bp. ones with the cDNA adapter next to the alignment are library artifacts. the rest
-# get aligned to the MEI library, and each breakpoint with an MEI read gets a row counting that family's MEI
-# reads within +/- 5 bp (nearby rows share reads, 11B chains them back together)
+# events are soft clips and insertions >= min-len in the panel genes. ones with the cDNA adapter next to the
+# alignment are library artifacts and get dropped. the rest only go on if 3+ reads have one within +/- 5 bp,
+# and those get aligned to the MEI library. each breakpoint with an MEI read gets a row counting that family's
+# MEI reads within +/- 5 bp (nearby rows share reads, 11B chains them back together)
 
 import argparse
 from array import array
@@ -35,7 +35,7 @@ def parse_args():
     p.add_argument("--bed", required=True)
     p.add_argument("--genes", nargs="*", default=[])
     p.add_argument("--library", required=True, help="mobile-element consensus FASTA (>NAME#FAMILY ...)")
-    p.add_argument("--min-len", type=int, default=50, help="insertions and soft clips at least this long")
+    p.add_argument("--min-len", type=int, default=100, help="insertions and soft clips at least this long")
     p.add_argument("--min-site-reads", type=int, default=3,
                    help="an event goes on only if this many reads have an event within +/- --site-window bases")
     p.add_argument("--site-window", type=int, default=5)
@@ -155,14 +155,16 @@ def window_counts(pos, rid, w, min_reads):
 
 
 def collect(a, regions):
-    # pass 1 just records breakpoints and read spans (cheap), pass 2 pulls sequences for the events that survive
+    # one pass: adapter events get dropped, the rest are kept with their sequence (not many at 100 bp) along
+    # with read spans for depth. then only events where 3+ reads have one within +/- 5 bp go on
+    kmers = adapter_kmers(a.adapter.upper(), a.adapter_k, a.adapter_mismatches)
     spans = defaultdict(lambda: (array("q"), array("q"), array("q")))
-    ev_pos, ev_rid = defaultdict(lambda: array("q")), defaultdict(lambda: array("q"))
-    n_events = 0
+    cand = []
+    stats = Counter()
     with pysam.AlignmentFile(a.bam) as bam:
         for k_, (chrom, start, end, gene) in enumerate(regions, 1):
             if k_ % 50 == 0:
-                print(f"  pass 1: {k_}/{len(regions)} regions, {n_events:,} events", flush=True)
+                print(f"  {k_}/{len(regions)} regions, {stats['events']:,} events", flush=True)
             for r in bam.fetch(chrom, start, end):
                 if not usable(r):
                     continue
@@ -171,53 +173,43 @@ def collect(a, regions):
                 st_.append(r.reference_start)
                 en_.append(r.reference_end)
                 h_.append(h)
-                for kind, pos, _, _ in events(r, a.min_len):
-                    if start < pos <= end:
-                        ev_pos[chrom].append(pos)
-                        ev_rid[chrom].append(h)
-                        n_events += 1
-    keep = set()
-    for chrom in ev_pos:
-        pos = np.frombuffer(ev_pos[chrom], np.int64)
-        rid = np.frombuffer(ev_rid[chrom], np.int64)
-        cnt = window_counts(pos, rid, a.site_window, a.min_site_reads)
-        keep |= {(chrom, int(p)) for p in np.unique(pos[cnt >= a.min_site_reads])}
-    print(f"{a.sample}: {n_events:,} events (soft clips / insertions >= {a.min_len} bp) in {len(regions)} regions; "
-          f"{len(keep):,} breakpoints have >= {a.min_site_reads} reads within +/- {a.site_window} bp", flush=True)
-    del ev_pos, ev_rid
-
-    kmers = adapter_kmers(a.adapter.upper(), a.adapter_k, a.adapter_mismatches)
-    recs, stats = [], Counter()
-    with pysam.AlignmentFile(a.bam) as bam:
-        for chrom, start, end, gene in regions:
-            for r in bam.fetch(chrom, start, end):
-                if not usable(r):
-                    continue
                 q = None
                 for kind, pos, qs, qe in events(r, a.min_len):
-                    if not (start < pos <= end) or (chrom, pos) not in keep:
+                    if not (start < pos <= end):
                         continue
                     if q is None:
                         q = r.query_sequence
                         if not q:
                             break
+                    stats["events"] += 1
                     seq = q[qs:qe].upper()
-                    stats["passed_prefilter"] += 1
                     if has_adapter(seq, kind, kmers, a.adapter_k, a.adapter_window):
                         stats["adapter"] += 1
                         continue
-                    recs.append(dict(read=r.query_name, rid=hash(r.query_name), gene=gene, chrom=chrom, pos=pos,
-                                     kind=kind, seq=seq, sa="" if kind == "insertion" else sa_class(r, chrom, pos),
+                    cand.append(dict(read=r.query_name, rid=h, gene=gene, chrom=chrom, pos=pos, kind=kind,
+                                     seq=seq, sa="" if kind == "insertion" else sa_class(r, chrom, pos),
                                      read_fwd=not r.is_reverse, ref_start=r.reference_start,
                                      ref_end=r.reference_end))
-    print(f"{a.sample}: {stats['passed_prefilter']:,} events pass the prefilter; {stats['adapter']:,} dropped as "
-          f"adapter artifacts; {len(recs):,} go to alignment", flush=True)
+    keep = set()
+    by_chrom = defaultdict(list)
+    for c in cand:
+        by_chrom[c["chrom"]].append(c)
+    for chrom, cs in by_chrom.items():
+        pos = np.array([c["pos"] for c in cs], np.int64)
+        rid = np.array([c["rid"] for c in cs], np.int64)
+        cnt = window_counts(pos, rid, a.site_window, a.min_site_reads)
+        keep |= {(chrom, int(p)) for p in np.unique(pos[cnt >= a.min_site_reads])}
+    recs = [c for c in cand if (c["chrom"], c["pos"]) in keep]
+    del cand, by_chrom
+    print(f"{a.sample}: {stats['events']:,} events (soft clips / insertions >= {a.min_len} bp) in {len(regions)} "
+          f"regions; {stats['adapter']:,} dropped as adapter artifacts; {len(recs):,} have >= {a.min_site_reads} "
+          f"reads within +/- {a.site_window} bp and go to alignment", flush=True)
     depth = {}
     for c, (st_, en_, h_) in spans.items():  # a read pulled from two regions only counts once
         st_, en_, h_ = np.frombuffer(st_, np.int64), np.frombuffer(en_, np.int64), np.frombuffer(h_, np.int64)
         _, u = np.unique(np.stack([h_, st_]), axis=1, return_index=True)
         depth[c] = (np.sort(st_[u]), np.sort(en_[u]))
-    return recs, depth, n_events, stats
+    return recs, depth, stats
 
 
 def n_spanning(depth, chrom, pos):
@@ -321,7 +313,7 @@ def main():
     timing = Counter()
     regions = load_regions(a.bed, set(a.genes))
     t = time.time()
-    recs, depth, n_events, stats = collect(a, regions)
+    recs, depth, stats = collect(a, regions)
     timing["collect"] = time.time() - t
 
     t = time.time()
@@ -347,9 +339,8 @@ def main():
     sites.to_csv(a.sites_outfile, sep="\t", index=False)
     rd[READ_COLS].to_csv(a.reads_outfile, sep="\t", index=False)
     timing["total"] = time.time() - t0
-    pd.DataFrame([dict(sample=a.sample, regions=len(regions), events=n_events,
-                       passed_prefilter=stats["passed_prefilter"], adapter_artifacts=stats["adapter"],
-                       aligned=len(recs), mei_reads=len(rd), sites=len(sites),
+    pd.DataFrame([dict(sample=a.sample, regions=len(regions), events=stats["events"],
+                       adapter_artifacts=stats["adapter"], to_align=len(recs), mei_reads=len(rd), sites=len(sites),
                        **{f"t_{k}": round(v, 1) for k, v in timing.items()})]) \
         .to_csv(a.timing_outfile, sep="\t", index=False)
     print(f"{a.sample}: {len(sites):,} sites; " + ", ".join(f"{k} {v:.1f}s" for k, v in timing.items()))
